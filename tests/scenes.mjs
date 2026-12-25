@@ -1,0 +1,26 @@
+// Visual check of the moments that matter: hiding, chase, cutscene, end screens. Saves to tests/shots.
+import { chromium } from 'playwright-core';
+import { mkdirSync } from 'node:fs';
+mkdirSync('tests/shots', { recursive: true });
+const b = await chromium.launch({ channel: 'msedge', args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
+p.on('console', (m) => ['error', 'warning'].includes(m.type()) && console.log(m.type(), m.text().slice(0, 300)));
+p.on('pageerror', (e) => console.log('PAGEERROR', e.message));
+await p.goto('http://localhost:5173'); await p.waitForFunction(() => window.__game, null, { timeout: 30000 });
+await p.evaluate(() => { const g = window.__game; cancelAnimationFrame(g.raf); window.go = (s, f) => { for (let i = 0; i < s * 30; i++) { f?.(); g.step(1 / 30); } g.render(); };
+  window.at = (x, z, yaw) => { g.player.x = x; g.player.z = z; g.player.yaw = g.camera.yaw = yaw; };
+  window.h = (x, z, yaw) => Object.assign(g.ai, { x, z, yaw, lookYaw: yaw, seated: 0, state: 'patrol', path: [], timer: 0.01, goalIsRecliner: false }); });
+const shot = async (n, f) => { await p.evaluate(f); await p.waitForTimeout(450); await p.screenshot({ path: `tests/shots/${n}.png` }); };
+await shot('s-chase', () => { const g = __game; g.newGame(2); g.begin(); at(6, 7.5, 1.2); h(9.6, 7.5, -1.57); go(2.1); g.camera.yaw = 1.45; go(0.2); });
+await shot('s-caught', () => { __store.getState().phase === 'playing' && go(3); go(2.2); });
+await shot('s-gameover', () => go(4));
+await shot('s-dishes', () => { const g = __game; g.newGame(1); g.begin(); const c = g.debug().chores.dishes; at(...c.stand, c.yaw); go(0.1); g.input.press('KeyE'); go(0.05); g.input.clear(); g.camera.yaw = 2.2; go(2.5); });
+await shot('s-mop', () => { const g = __game; g.newGame(2); g.begin(); const c = g.debug().chores.mop; at(...c.stand, c.yaw); go(0.1); g.input.press('KeyE'); go(0.05); g.input.clear(); g.camera.yaw = 1.0; go(3); });
+await shot('s-hide', () => { const g = __game; g.newGame(3); g.begin(); g.player.hidden = g.debug().spots[4]; at(18.75, 2.9, 0); h(16, 3.6, 1.6); g.ai.state = 'suspicious'; const s = g.debug().spots[4]; g.ai.stop = null; g.ai.stops = [{ x: s.stand[0] - 0.4, z: s.stand[1], kind: 'check', spot: s }]; g.input.press('Space'); go(2.2); });
+await shot('s-bed', () => { const g = __game; g.input.clear(); g.newGame(3); g.begin(); g.player.hidden = g.debug().spots[3]; at(14.8, 1.6, 0); h(13, 2.4, 0); go(1); });
+await shot('s-dark', () => { const g = __game; g.newGame(4); g.begin(); g.ai.update = () => {}; g.elapsed = 40; at(4, 7.5, 1.57); h(9, 7.4, -1.9); go(2); delete g.ai.update; });
+await shot('s-dayend', () => { const g = __game; g.newGame(1); g.begin(); g.chores.today.forEach((i) => (g.chores.progress[i] = 1)); g.beginFinale(); g.timeLeft = 0.05; at(5.4, 5, 3.1); go(3); });
+await shot('s-victory', () => { const g = __game; g.newGame(5); g.begin(); g.finale = true; at(0.9, 7.5, -1.57); g.finishDay(); go(3); });
+await shot('s-high', () => { const s = __store; s.setState({ settings: { ...s.getState().settings, quality: 'high' } }); const g = __game; g.newGame(1); g.begin(); at(16, 5, 2.9); go(0.3); });
+await p.waitForTimeout(300); await p.evaluate(() => go(0.1)); await p.screenshot({ path: 'tests/shots/s-high.png' });
+await b.close();
