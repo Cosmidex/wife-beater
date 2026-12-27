@@ -235,6 +235,10 @@ export class HusbandAI {
     }
   }
 
+  /** The hiding place he has his head in right now. */
+  get checking(): HideSpot | null { return this.anim === 'check' ? this.stop?.spot ?? null : null; }
+  get wheezing() { return this.state === 'chase' && this.winded > SPRINT; }
+
   private search(dt: number, p: Target) {
     if (!this.stop) {
       this.stop = this.stops.shift() ?? null; this.timer = 0; this.breathFail = 0;
@@ -270,7 +274,7 @@ export class HusbandAI {
     if (before < SPRINT && this.winded >= SPRINT) this.on.bark('wheeze');
     if (this.winded > SPRINT + 2.4) this.winded = 0;
     const wheezing = this.winded > SPRINT, pace = this.cfg.chaseSpeed * (wheezing ? 0.5 : 1);
-    this.anim = wheezing ? 'stomp' : 'chase';
+    this.anim = wheezing ? (this.speed < 0.2 ? 'wheeze' : 'stomp') : 'chase';
     if (this.sawHide) {
       if (p.hidden !== this.sawHide) { this.sawHide = null; this.known = { x: p.x, z: p.z }; }
       else {

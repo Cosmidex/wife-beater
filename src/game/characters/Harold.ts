@@ -1,110 +1,96 @@
 import * as THREE from 'three';
-import { damp } from '../config';
+import { angleDiff, clamp, damp } from '../config';
+import type { Particles } from '../fx/Particles';
 import { prop } from '../world/Builder';
-import { Rig } from './Rig';
+import { Actor, clothTexture, Spring } from './Actor';
 
-export type HaroldAnim = 'sit' | 'idle' | 'walk' | 'stomp' | 'chase' | 'look' | 'check' | 'gasp' | 'tantrum' | 'smug';
+export type HaroldAnim = 'sit' | 'idle' | 'walk' | 'stomp' | 'chase' | 'look' | 'check' | 'gasp' | 'tantrum' | 'smug' | 'wheeze';
+/** Metres covered by one full cycle (two steps). Has to match art/harold.py. */
+const STRIDE: Partial<Record<HaroldAnim, number>> = { walk: 0.5 / 0.62, stomp: 0.6 / 0.58, chase: 0.74 / 0.42 };
+const stripes = () => clothTexture(64, 8, (g) => { g.fillStyle = '#dfe3d8'; g.fillRect(0, 0, 64, 8); g.fillStyle = '#58718c'; g.fillRect(0, 0, 26, 8); g.fillStyle = '#a8433b'; g.fillRect(42, 0, 5, 8); });
 
-/** The antagonist: barrel belly, tiny legs, enormous moustache, one emotion. */
+/** The antagonist: barrel belly, tiny legs, enormous moustache, one emotion. Modelled in art/harold.py. */
 export class Harold {
-  readonly rig = new Rig({ hipY: 0.72, torso: 0.68, shoulder: 0.36, upperArm: 0.33, foreArm: 0.32, hipW: 0.17, thigh: 0.35, shin: 0.35 });
+  readonly rig = new Actor('harold', { stripe: stripes() });
   anim: HaroldAnim = 'idle';
   anger = 0;
   speed = 0;
-  phase = 0;
-  readonly flashlight = new THREE.SpotLight(0xfff0c4, 0, 11, 0.46, 0.55, 1.1);
-  private torch: THREE.Mesh;
-  private head: THREE.Mesh; private headMat: THREE.MeshLambertMaterial;
-  private browL: THREE.Mesh; private browR: THREE.Mesh; private mouth: THREE.Mesh; private pupils = new THREE.Group(); private lids: THREE.Mesh;
-  private steam: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>[] = [];
+  /** Seconds of talking left: moves his mouth. */
+  talk = 0;
+  /** Out of breath after a sprint. */
+  puffing = false;
+  fx: Particles | null = null;
+  look: THREE.Vector3 | null = null;
+  readonly flashlight = new THREE.SpotLight(0xfff0c4, 0, 13, 0.46, 0.55, 1.1);
+  private torch: THREE.Object3D; private beam: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private mark: Record<'!' | '?' | 'z', THREE.Sprite>;
+  private shown = ''; private pop = 0; private half = 0; private blink = 3; private steamT = 0; private headY = 0; private aim = 0; private lid = 0;
+  private belly = new Spring(130, 7); private v = new THREE.Vector3(); private lastY = 0;
 
   constructor() {
-    const r = this.rig, skin = '#e0a07a', vest = '#ece4cf', pants = '#59708a', stripe = '#c9d3d8', hair = '#2c211d';
-    r.skin('hips', (b) => { b.sph(0, 0, 0, 0.36, pants, { sy: 0.62, seg: 18 }); b.torus(0, 0.12, 0, 0.36, 0.035, '#4a2b1b', { rx: Math.PI / 2, seg: 24 }); b.box(0, 0.08, 0.37, 0.1, 0.08, 0.03, '#cfa046'); });
-    r.skin('torso', (b) => {
-      b.sph(0, 0.26, 0.08, 0.42, vest, { sy: 0.92, seg: 22 }); b.sph(0, 0.5, 0, 0.34, vest, { sy: 0.62, sx: 1.1, seg: 18 }); b.sph(0, 0.14, 0.32, 0.13, '#cbb98c', { sy: 0.7, sz: 0.9 }); b.sph(0.14, 0.3, 0.42, 0.05, '#b5532c', { sz: 0.6 }); b.sph(-0.1, 0.4, 0.375, 0.035, '#c98f3d', { sz: 0.6 });
-      b.sph(0, 0.62, 0.06, 0.2, skin, { sy: 0.7 }); for (let i = 0; i < 5; i++) b.sph(-0.06 + i * 0.03, 0.64 + (i % 2) * 0.03, 0.2, 0.018, hair, { seg: 5 }); b.cyl(0, 0.6, 0, 0.14, 0.17, 0.14, skin);
-      for (const s of [-1, 1]) b.box(s * 0.13, 0.3, -0.34, 0.03, 0.5, 0.03, '#a8443a', { rx: 0.25 });
-    });
-    this.headMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-    this.head = r.skin('head', (b) => {
-      b.sph(0, 0.2, 0, 0.225, skin, { sy: 1.12, seg: 20 }); b.sph(0, 0.09, 0.05, 0.19, skin, { sy: 0.75, sx: 1.15 }); b.sph(0, 0.19, 0.245, 0.065, '#d9835c', { sx: 1.15 });
-      for (const s of [-1, 1]) { b.sph(s * 0.235, 0.19, 0, 0.055, skin, { sx: 0.5 }); b.sph(s * 0.19, 0.27, -0.06, 0.09, hair, { sy: 1.1 }); b.sph(s * 0.085, 0.115, 0.225, 0.075, hair, { sx: 1.35, sy: 0.55, rz: s * -0.25 }); b.sph(s * 0.185, 0.085, 0.19, 0.04, hair, { sy: 0.7 }); b.sph(s * 0.085, 0.255, 0.18, 0.055, '#fffdf4', { sz: 0.55 }); }
-      for (let i = 0; i < 4; i++) b.cyl(-0.08 + i * 0.05, 0.43 - Math.abs(i - 1.5) * 0.01, 0.0, 0.007, 0.007, 0.3, hair, { rx: 1.35, rz: 0.4, seg: 5 });
-    });
-    this.head.material = this.headMat;
-    for (const [sh, el] of [['shL', 'elL'], ['shR', 'elR']] as const) {
-      r.skin(sh, (b) => { b.sph(0, 0, 0, 0.115, skin); b.cyl(0, -0.33, 0, 0.1, 0.085, 0.33, skin); });
-      r.skin(el, (b) => { b.sph(0, 0, 0, 0.088, skin); b.cyl(0, -0.28, 0, 0.095, 0.07, 0.28, skin); b.sph(0, -0.33, 0, 0.1, skin, { sy: 1.05 }); for (let i = 0; i < 6; i++) b.sph(Math.cos(i) * 0.085, -0.1 - (i % 3) * 0.05, Math.sin(i) * 0.085, 0.014, hair, { seg: 5 }); });
-    }
-    for (const [hp, kn] of [['hipL', 'knL'], ['hipR', 'knR']] as const) {
-      r.skin(hp, (b) => { b.cyl(0, -0.35, 0, 0.17, 0.13, 0.36, pants); for (let i = 0; i < 5; i++) b.box(Math.cos(i * 1.26) * 0.142, -0.33, Math.sin(i * 1.26) * 0.142, 0.022, 0.31, 0.022, stripe); });
-      r.skin(kn, (b) => { b.sph(0, 0, 0, 0.13, pants); b.cyl(0, -0.27, 0, 0.13, 0.14, 0.27, pants); b.cyl(0, -0.32, 0, 0.055, 0.055, 0.08, skin); b.box(0, -0.37, 0.08, 0.18, 0.11, 0.36, '#8c2f39', { r: 0.05 }); b.sph(0, -0.28, 0.17, 0.055, '#e4d6b0'); });
-    }
-    const h = r.j.head, brow = () => prop((b) => { b.box(0, 0, 0, 0.14, 0.045, 0.05, hair, { r: 0.018 }); }, false);
-    this.browL = brow(); this.browR = brow(); this.browL.position.set(0.085, 0.33, 0.2); this.browR.position.set(-0.085, 0.33, 0.2);
-    for (const s of [-1, 1]) { const p = prop((b) => { b.sph(0, 0, 0, 0.02, '#1d1512', { sz: 0.5 }); }, false); p.position.set(s * 0.08, 0.255, 0.21); this.pupils.add(p); }
-    this.lids = prop((b) => { for (const s of [-1, 1]) b.sph(s * 0.085, 0.255, 0.182, 0.058, '#c98a66', { sz: 0.6 }); }, false);
-    this.mouth = prop((b) => { b.sph(0, 0, 0, 0.07, '#4a1518', { sz: 0.5 }); b.box(0, 0.015, 0.025, 0.08, 0.025, 0.02, '#f2ead6'); }, false); this.mouth.position.set(0, 0.035, 0.205);
-    h.add(this.browL, this.browR, this.pupils, this.lids, this.mouth);
-    for (let i = 0; i < 10; i++) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false })); s.visible = false; h.add(s); this.steam.push(s); }
-
-    this.torch = prop((b) => { b.cyl(0, 0, 0, 0.03, 0.03, 0.2, '#1f1a1d', { rx: Math.PI / 2 }); b.cyl(0, 0, 0.12, 0.055, 0.035, 0.07, '#cfa046', { rx: Math.PI / 2 }); b.cyl(0, 0.02, 0.165, 0.045, 0.045, 0.02, '#fff6d0', { rx: Math.PI / 2 }); });
-    this.torch.position.set(-0.36, 1.2, 0.5); this.torch.visible = false;
-    this.flashlight.position.set(-0.3, 1.35, 0.55); this.flashlight.target.position.set(0, 0.55, 5);
-    this.flashlight.visible = false;
-    r.root.add(this.torch, this.flashlight, this.flashlight.target);
+    const r = this.rig, H = r.handAxes('hand_R');
+    this.torch = prop((b) => { b.cyl(0, -0.11, 0, 0.026, 0.026, 0.2, '#1f1a1d'); b.cyl(0, 0.09, 0, 0.05, 0.028, 0.06, '#cfa046'); b.cyl(0, 0.145, 0, 0.044, 0.044, 0.008, '#fff6d0', { m: 'gloss' }); });
+    const g = new THREE.Group(); this.torch.rotation.x = Math.PI / 2; g.add(this.torch); // drawing's +y runs along the thumb
+    r.mount('hand_R', g, H.fingers.clone().multiplyScalar(0.13).addScaledVector(H.palm, 0.045)); this.torch.visible = false;
+    this.flashlight.position.set(-0.3, 1.32, 0.6); this.flashlight.target.position.set(0, 0.55, 5);
+    this.flashlight.castShadow = true; this.flashlight.shadow.mapSize.set(512, 512); this.flashlight.shadow.bias = -0.002; this.flashlight.shadow.camera.near = 0.25;
+    const L = 5, cone = new THREE.ConeGeometry(Math.tan(0.36) * L, L, 32, 1, true).translate(0, -L / 2, 0).rotateX(-Math.PI / 2);
+    this.beam = new THREE.Mesh(cone, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      vertexShader: 'varying float vL; varying vec3 vN, vV; void main(){ vL = position.z / 5.0; vec4 p = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-p.xyz); gl_Position = projectionMatrix * p; }',
+      fragmentShader: 'varying float vL; varying vec3 vN, vV; void main(){ float a = pow(abs(dot(normalize(vN), normalize(vV))), 2.0) * pow(1.0 - vL, 2.0) * smoothstep(0.0, 0.05, vL); gl_FragColor = vec4(vec3(1.0, 0.9, 0.65) * a * 0.32, 1.0); }' }));
+    this.beam.position.copy(this.flashlight.position); this.beam.lookAt(this.flashlight.target.position); this.beam.visible = false;
+    r.root.add(this.flashlight, this.flashlight.target, this.beam);
     this.mark = { '!': sprite('!', '#ff4a36'), '?': sprite('?', '#ffc94a'), z: sprite('Z', '#d8e6ff') };
-    for (const k in this.mark) { const s = this.mark[k as '!']; s.position.y = 2.3; s.visible = false; r.root.add(s); }
+    for (const k in this.mark) { const s = this.mark[k as '!']; s.visible = false; r.root.add(s); }
+    r.play({ sit: 1 }); r.update(0, 100);
   }
 
-  setMark(m: '' | '!' | '?' | 'z') { for (const k in this.mark) this.mark[k as '!'].visible = k === m; }
-  setTorch(on: boolean) { this.torch.visible = on; this.flashlight.intensity = on ? 34 : 0; }
+  setMark(m: '' | '!' | '?' | 'z') { if (m !== this.shown) { this.shown = m; this.pop = 0; } for (const k in this.mark) this.mark[k as '!'].visible = k === m; }
+  setTorch(on: boolean) {
+    this.flashlight.shadow.autoUpdate = on; this.torch.visible = this.beam.visible = on; this.flashlight.intensity = on ? 46 : 0; }
 
   update(dt: number, t: number): boolean {
-    const r = this.rig, a = this.anim, before = Math.floor(this.phase / Math.PI);
-    this.phase += (this.speed * Math.PI * dt) / (a === 'chase' ? 0.8 : 0.62);
-    const stepped = this.speed > 0.25 && Math.floor(this.phase / Math.PI) !== before;
-    const p = this.phase, s = Math.sin(p);
-    r.clear();
-    r.set('shL', 0.05, 0, 0.35); r.set('shR', 0.05, 0, -0.35); r.set('elL', -0.4); r.set('elR', -0.4);
-    switch (a) {
-      case 'sit': { const br = Math.sin(t * 1.6); r.set('hipL', -1.5, 0, 0.12); r.set('hipR', -1.5, 0, -0.12); r.set('knL', 1.35); r.set('knR', 1.35); r.set('torso', -0.2 + br * 0.04); r.set('head', 0.35 + br * 0.09, 0, 0.18); r.set('shL', -0.6, 0, 0.35); r.set('shR', -0.6, 0, -0.35); r.set('elL', -0.7); r.set('elR', -0.7); r.lift(0, -0.18); break; }
-      case 'idle': r.set('torso', Math.sin(t * 2) * 0.02); r.set('head', 0, Math.sin(t * 0.8) * 0.4); break;
-      case 'walk': r.stride(p, 0.5, 0.35, 0.04); r.set('shL', s * 0.35, 0, 0.4); r.set('shR', -s * 0.35, 0, -0.4); r.set('elL', -0.45); r.set('elR', -0.45); r.set('torso', 0.02, s * 0.1, Math.cos(p) * 0.09); r.set('head', 0.05, -s * 0.1); break;
-      case 'stomp': r.stride(p, 0.65, 0.6, 0.06); r.set('elL', -0.9); r.set('elR', -0.9); r.set('torso', 0.18, s * 0.12, Math.cos(p) * 0.07); r.set('head', -0.05, Math.sin(t * 2.2) * 0.45); break;
-      case 'chase': { r.stride(p, 0.9, 0.2, 0.1); const w = Math.sin(t * 15) * 0.14; r.set('shL', -1.55 + w, 0, 0.15); r.set('shR', -1.55 - w, 0, -0.15); r.set('elL', -0.35); r.set('elR', -0.35); r.set('torso', 0.3, s * 0.12, Math.cos(p) * 0.12); r.set('head', -0.25); break; }
-      case 'look': r.set('torso', 0.12, Math.sin(t * 1.9) * 0.5); r.set('head', 0.05, Math.sin(t * 1.9) * 0.75); r.set('shR', -2.0, 0, 0.55); r.set('elR', -1.5); r.set('shL', 0.3, 0, 0.6); r.set('elL', -1.5, 0, -0.6); break;
-      case 'check': { const k = Math.sin(t * 8) * 0.1; r.set('torso', 0.45); r.set('head', -0.15, Math.sin(t * 5) * 0.3); r.set('shL', -1.4 + k, 0, 0.5); r.set('shR', -1.4 - k, 0, -0.5); r.set('elL', -0.4); r.set('elR', -0.4); r.set('knL', 0.35); r.set('knR', 0.35); r.set('hipL', -0.35); r.set('hipR', -0.35); r.lift(0, -0.04); break; }
-      case 'gasp': r.set('torso', -0.22); r.set('head', -0.1); r.set('shL', -1.2, 0, 0.9); r.set('shR', -1.2, 0, -0.9); r.set('elL', -1.0); r.set('elR', -1.0); r.lift(0, Math.abs(Math.sin(t * 16)) * 0.1); break;
-      case 'tantrum': { const st = Math.sin(t * 15); r.set('hipL', -Math.max(0, st) * 1.1); r.set('hipR', -Math.max(0, -st) * 1.1); r.set('knL', Math.max(0, st) * 1.2); r.set('knR', Math.max(0, -st) * 1.2); r.set('shL', -2.7 + st * 0.3, 0, 0.5); r.set('shR', -2.7 - st * 0.3, 0, -0.5); r.set('elL', -0.7); r.set('elR', -0.7); r.set('head', -0.2, Math.sin(t * 22) * 0.2); r.lift(0, Math.abs(st) * 0.1); break; }
-      case 'smug': r.set('shL', -0.7, 0, -0.35); r.set('shR', -0.7, 0, 0.35); r.set('elL', -1.5, 0, -0.9); r.set('elR', -1.5, 0, 0.9); r.set('torso', -0.12); r.set('head', -0.1, 0, Math.sin(t * 3) * 0.08); if (Math.sin(t * 9) > 0) r.set('hipR', -0.2); break;
-    }
-    if (this.torch.visible && a !== 'sit') { r.set('shR', -1.15, 0, -0.1); r.set('elR', -0.35); }
-    r.update(dt, a === 'chase' ? 16 : 10);
+    const r = this.rig, a = this.anim, sp = this.speed, stride = STRIDE[a]; let stepped = false;
+    if (stride) {
+      if (sp < 0.15) r.play({ idle: 1 }); else r.play({ [a]: 1 }, sp / stride, true);
+    } else r.play({ [a]: 1 });
+    r.update(dt, a === 'gasp' ? 20 : a === 'sit' ? 5 : 9);
+    if (stride && sp > 0.25) { const h = Math.floor(r.phaseOf(a) * 2); stepped = h !== this.half; this.half = h; }
 
-    const an = this.anger, sit = a === 'sit';
-    this.headMat.color.setRGB(1 + an * 0.25, 1 - an * 0.5, 1 - an * 0.55);
-    this.browL.rotation.z = 0.12 + an * 0.45; this.browR.rotation.z = -this.browL.rotation.z; this.browL.position.y = this.browR.position.y = 0.335 - an * 0.025;
-    this.lids.scale.y = damp(this.lids.scale.y, sit ? 1.02 : 0.001, 9, dt); this.lids.visible = this.lids.scale.y > 0.1;
-    const shout = a === 'tantrum' || a === 'chase' || a === 'gasp' ? 0.75 + Math.sin(t * 17) * 0.35 : sit ? 0.35 + Math.sin(t * 1.6) * 0.25 : 0.14;
-    this.mouth.scale.set(1, damp(this.mouth.scale.y, shout, 14, dt), 1);
-    this.steam.forEach((m, i) => {
-      m.visible = an > 0.75; if (!m.visible) return;
-      const k = (t * 1.6 + i * 0.2) % 1, side = i % 2 ? 1 : -1;
-      m.position.set(side * (0.25 + k * 0.45), 0.2 + k * 0.28, 0); m.scale.setScalar(0.4 + k * 1.3); m.material.opacity = 0.75 * (1 - k);
-    });
-    const bob = 2.3 + Math.sin(t * 5) * 0.05; for (const k in this.mark) this.mark[k as '!'].position.y = sit ? bob - 0.35 : bob;
+    // Holding the torch out in front of him, whatever the rest of him is doing.
+    this.aim = damp(this.aim, this.torch.visible && a !== 'check' && a !== 'gasp' ? 1 : 0, 8, dt);
+    if (this.aim > 0.5) { r.turn('upper_R', -0.55, 0, 0.42); r.turn('fore_R', -1.05, 0.25, 0); r.turn('hand_R', 0.1, 0, 0); }
+
+    const an = this.anger, sit = a === 'sit'; this.talk = Math.max(0, this.talk - dt);
+    r.mats.skin.color.setRGB(1 + an * 0.12, 1 - an * 0.36, 1 - an * 0.42);
+    let hy = 0;
+    if (this.look && !sit && (a === 'walk' || a === 'stomp' || a === 'chase' || a === 'idle')) { const p = r.root.position; hy = clamp(angleDiff(r.root.rotation.y, Math.atan2(this.look.x - p.x, this.look.z - p.z)), -0.8, 0.8); }
+    this.headY = damp(this.headY, hy, 6, dt); if (Math.abs(this.headY) > 0.003) r.turn('head', 0, this.headY, 0, true);
+    this.blink -= dt; if (this.blink < -0.16) this.blink = 2 + Math.random() * 3.5;
+    const shut = this.blink < 0 ? Math.sin((-this.blink / 0.16) * Math.PI) : 0; this.lid = damp(this.lid, sit ? 1.08 : a === 'gasp' ? -0.12 : a === 'smug' ? 0.55 : 0.12 + an * 0.12, 8, dt);
+    for (const s of ['L', 'R']) { r.turn(`lid_${s}`, this.lid + (1.08 - this.lid) * shut); r.turn(`eye_${s}`, 0.03, clamp(this.headY * 0.4, -0.3, 0.3) + (a === 'look' ? Math.sin(t * 2.6) * 0.3 : 0)); }
+    for (const [s, k] of [['L', 1], ['R', -1]] as const) r.turn(`brow_${s}`, a === 'gasp' ? -0.2 : an * 0.1, 0, k * (an * 0.34 + (a === 'smug' && k > 0 ? -0.35 : 0)));
+    const shout = a === 'tantrum' || a === 'gasp' ? 0.75 + Math.sin(t * 19) * 0.25 : a === 'chase' ? 0.55 + Math.sin(t * 15) * 0.25 : this.puffing ? 0.55 + Math.sin(t * 6.3) * 0.35 : sit ? 0.3 + Math.sin(t * 1.61) * 0.25 : 0;
+    r.mouth({ open: Math.max(shout, this.talk > 0 ? Math.abs(Math.sin(t * 13) * Math.sin(t * 5.1)) : 0), smile: a === 'smug' ? 0.9 : 0 }, dt);
+    const y = r.bone('hips').getWorldPosition(this.v).y, vy = dt > 0 ? clamp((y - this.lastY) / dt, -2, 2) : 0; this.lastY = y;
+    r.turn('belly', this.belly.update(vy * 0.24, dt));
+
+    if (this.fx && (an > 0.78 || this.puffing) && (this.steamT -= dt) <= 0) { // steam out of the ears, or puffing for breath
+      this.steamT = this.puffing ? 0.28 : 0.09; const h = r.bone('head').getWorldPosition(this.v), s = Math.random() < 0.5 ? 1 : -1, yaw = r.root.rotation.y, cx = Math.cos(yaw), sx = Math.sin(yaw);
+      if (this.puffing) this.fx.emit('puff', h.x + sx * 0.25, h.y + 0.02, h.z + cx * 0.25, 2, 0.03, 0.5, sx * 0.6, 0, cx * 0.6);
+      else this.fx.emit('smoke', h.x + cx * s * 0.2, h.y + 0.13, h.z - sx * s * 0.2, 1, 0.02, 1, cx * s * 1.1, 0.1, -sx * s * 1.1);
+    }
+    this.pop = damp(this.pop, 1, 12, dt); const top = sit ? 1.75 : a === 'wheeze' ? 1.95 : 2.12, m = this.shown ? this.mark[this.shown as '!'] : null;
+    if (m) { m.position.set(this.shown === 'z' ? Math.sin(t * 1.4) * 0.12 : 0, top + Math.sin(t * 5) * 0.03, 0); m.scale.setScalar(0.42 * (this.pop + Math.sin(this.pop * Math.PI) * 0.5)); }
     return stepped;
   }
+  dispose() { this.rig.dispose(); }
 }
 
 function sprite(ch: string, color: string) {
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const g = c.getContext('2d')!; g.font = '110px "Bowlby One", Impact, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.lineWidth = 16; g.strokeStyle = '#1b1420'; g.lineJoin = 'round'; g.strokeText(ch, 64, 68); g.fillStyle = color; g.fillText(ch, 64, 68);
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
-  s.scale.setScalar(0.5); return s;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false }));
 }
-

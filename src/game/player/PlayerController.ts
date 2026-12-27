@@ -17,6 +17,8 @@ export class PlayerController {
   holdingBreath = false;
   /** Pinned to a chore: she eases to this spot and stops responding to movement. */
   anchor: { x: number; z: number; yaw: number } | null = null;
+  /** True on frames when Harold could hear a footstep. Paced by distance, not by the animation, so looks never change the balance. */
+  trod = false; private paces = 0;
 
   constructor(private world: CollisionWorld) {}
 
@@ -70,6 +72,7 @@ export class PlayerController {
   animate(dt: number, t: number, action: Dottie['anim'] | null, busy: number, danger: number): boolean {
     const m = this.model, sp = this.speed;
     m.speed = sp;
+    const was = Math.floor(this.paces); this.paces += (sp * dt) / (this.running ? 0.92 : this.crouching ? 0.5 : 0.62); this.trod = sp > 0.3 && Math.floor(this.paces) !== was;
     m.fear = damp(m.fear, danger, 6, dt);
     m.anim = action ?? (this.hidden ? 'hide' : this.crouching ? 'crouch' : sp > 3 ? 'run' : sp > 0.25 ? 'walk' : danger > 0.55 ? 'fear' : 'idle');
     m.rig.root.position.set(this.x, 0, this.z); m.rig.root.rotation.y = this.yaw;

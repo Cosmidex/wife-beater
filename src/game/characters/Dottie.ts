@@ -1,130 +1,113 @@
 import * as THREE from 'three';
-import { damp } from '../config';
-import { MAT, prop } from '../world/Builder';
+import { angleDiff, clamp, damp, PLAYER } from '../config';
+import type { Particles } from '../fx/Particles';
+import { prop } from '../world/Builder';
 import type { ActionAnim } from '../world/layout';
-import { Rig } from './Rig';
+import { Actor, clothTexture, Spring } from './Actor';
 
 export type DottieAnim = 'idle' | 'walk' | 'run' | 'crouch' | 'hide' | 'fear' | 'buried' | 'cheer' | ActionAnim;
 type Tool = 'broom' | 'mop' | 'vacuum' | 'sponge' | 'cloth' | 'iron' | 'duster' | 'spoon';
 const TOOL: Partial<Record<DottieAnim, Tool>> = { sweep: 'broom', mop: 'mop', vacuum: 'vacuum', wash: 'sponge', scrub: 'sponge', wipe: 'cloth', iron: 'iron', dust: 'duster', cook: 'spoon' };
+/** Metres covered by one full cycle (two steps) of each gait. Has to match art/dottie_clips.py. */
+const STRIDE = { walk: 0.52 / 0.6, run: 0.62 / 0.36, sneak: 0.4 / 0.66 };
+const dots = () => clothTexture(128, 128, (g) => { g.fillStyle = '#1f7f7c'; g.fillRect(0, 0, 128, 128); g.fillStyle = '#fbf3e2'; for (const [x, y] of [[32, 32], [96, 96]]) { g.beginPath(); g.arc(x, y, 15, 0, 7); g.fill(); } });
 
-/** The player character: big hair, bigger eyes, yellow rubber gloves. */
+/** The player character: big hair, bigger eyes, yellow rubber gloves. Modelled in art/dottie.py. */
 export class Dottie {
-  readonly rig = new Rig({ hipY: 0.78, torso: 0.42, shoulder: 0.185, upperArm: 0.24, foreArm: 0.24, hipW: 0.085, thigh: 0.38, shin: 0.38 });
+  readonly rig = new Actor('dottie', { dress: dots() });
   anim: DottieAnim = 'idle';
-  phase = 0;
   speed = 0;
   fear = 0;
-  private face = { eyes: new THREE.Group(), pupils: new THREE.Group(), mouth: new THREE.Mesh(), browL: new THREE.Mesh(), browR: new THREE.Mesh() };
+  fx: Particles | null = null;
+  /** World position her eyes are drawn to, if any. */
+  look: THREE.Vector3 | null = null;
   private tools = {} as Record<Tool, THREE.Object3D>;
-  private blink = 2;
+  private blink = 2; private bored = 6; private half = 0; private gaze = { x: 0, y: 0, t: 0 }; private head = { x: 0, y: 0 };
+  private bun = new Spring(190, 9); private lastY = 0; private v = new THREE.Vector3();
 
   constructor() {
-    const r = this.rig, skin = '#eebc94', dress = '#2f8f8a', dress2 = '#26746f', apron = '#f3e8cf', hair = '#8a3a22', glove = '#f0c23a', shoe = '#b5322f';
-    r.skin('hips', (b) => {
-      b.cyl(0, -0.4, 0, 0.13, 0.31, 0.45, dress, { seg: 18 }); b.cyl(0, -0.42, 0, 0.305, 0.315, 0.05, dress2, { seg: 18 });
-      b.box(0, -0.36, 0.215, 0.27, 0.38, 0.02, apron, { rx: -0.37, r: 0.01 }); b.box(0.02, -0.2, 0.2, 0.13, 0.1, 0.02, '#e07a5f', { rx: -0.37 });
-      b.cyl(0, 0.0, 0, 0.135, 0.14, 0.05, apron, { seg: 18 }); for (const s of [-1, 1]) b.sph(s * 0.07, 0.02, -0.16, 0.06, apron, { sz: 0.5 });
+    const r = this.rig, H = r.handAxes('hand_R'), grip = H.fingers.clone().multiplyScalar(0.085).addScaledVector(H.palm, 0.03);
+    const stick = (fn: Parameters<typeof prop>[0]) => { const m = prop(fn); r.mount('prop', m); return m; };
+    // Hand tools are drawn with x out of the palm, y back up the arm and z toward the thumb.
+    const hand = (fn: Parameters<typeof prop>[0]) => { const m = prop(fn); r.mount('hand_R', m, grip, H.matrix); return m; };
+    const t = this.tools;
+    t.broom = stick((b) => {
+      b.cyl(0, 0.2, 0, 0.0125, 0.0125, 1.13, '#c79a5a', { seg: 12 }); b.box(0, 0.17, 0, 0.27, 0.055, 0.075, '#b5322f', { r: 0.02 }); b.cyl(0, 0.2, 0, 0.02, 0.028, 0.08, '#c9d0d0', { seg: 14 });
+      for (let i = 0; i < 26; i++) { const x = (i % 13) / 12 - 0.5, z = i < 13 ? -0.016 : 0.016; b.cyl(x * 0.27, 0, z * 1.2, 0.011, 0.017, 0.19, i % 3 ? '#dcb45c' : '#c39a45', { rz: -x * 0.5, rx: -z * 5, seg: 6, m: 'fabric' }); }
     });
-    r.skin('torso', (b) => {
-      b.cyl(0, 0, 0, 0.165, 0.125, 0.3, dress, { seg: 16, sz: 0.8 }); b.sph(0, 0.29, 0, 0.17, dress, { sy: 0.5, sz: 0.78 });
-      b.box(0, 0.06, 0.105, 0.19, 0.24, 0.04, apron, { r: 0.015 }); b.cyl(0, 0.33, 0, 0.05, 0.055, 0.12, skin);
-      b.torus(0, 0.36, 0, 0.075, 0.015, '#f7f1e0', { rx: Math.PI / 2 }); for (const s of [-1, 1]) b.sph(s * 0.175, 0.32, 0, 0.09, dress2);
+    t.mop = stick((b) => {
+      b.cyl(0, 0.12, 0, 0.0125, 0.0125, 1.2, '#7fa9c9', { seg: 12, m: 'paint' }); b.cyl(0, 0.13, 0, 0.03, 0.05, 0.06, '#c9d0d0', { seg: 16 });
+      for (let i = 0; i < 26; i++) { const a = i * 2.4, q = 0.03 + 0.075 * Math.sqrt(i / 26); b.sph(Math.cos(a) * q, 0.07, Math.sin(a) * q, 0.017, i % 3 ? '#efe6d0' : '#cfc3a4', { sy: 4.6, rz: Math.cos(a) * q * 6, rx: -Math.sin(a) * q * 6, seg: 3, m: 'fabric' }); }
     });
-    r.skin('head', (b) => {
-      b.sph(0, 0.17, 0, 0.19, skin, { sy: 1.06, seg: 20 }); b.sph(0, 0.23, -0.045, 0.205, hair, { seg: 18 }); b.sph(0, 0.4, -0.08, 0.125, hair); b.sph(0, 0.335, 0.09, 0.1, hair, { sx: 1.5, sy: 0.6 });
-      b.torus(0, 0.27, -0.03, 0.207, 0.026, '#e0483a', { rx: 1.25, seg: 40 }); for (const s of [-1, 1]) { b.sph(s * 0.07, 0.42, 0.075, 0.055, '#e0483a', { sx: 1.4, rz: s * 0.5 }); b.sph(s * 0.18, 0.13, -0.02, 0.06, hair, { sy: 1.4 }); b.sph(s * 0.19, 0.12, 0.05, 0.02, '#f7f1e0'); b.sph(s * 0.105, 0.11, 0.145, 0.035, '#e78f78', { sz: 0.35 }); }
-      b.sph(0, 0.155, 0.195, 0.026, '#e3a47b');
+    t.vacuum = stick((b) => {
+      b.box(0, 0.01, 0.07, 0.32, 0.09, 0.22, '#c4473a', { r: 0.035, m: 'gloss' }); b.box(0, 0.035, 0.185, 0.3, 0.03, 0.02, '#c9d0d0'); b.cyl(0, 0.08, 0.02, 0.07, 0.095, 0.1, '#c4473a', { m: 'gloss' });
+      for (const s of [-1, 1]) b.cyl(s * 0.165, 0, 0, 0.035, 0.035, 0.03, '#1f1a1d', { rz: Math.PI / 2 }); b.sph(0, 0.05, 0.19, 0.022, '#ffe9b0', { m: 'gloss' });
+      const lean = -0.225; b.sph(0, 0.42, -0.085, 0.09, '#2f6764', { sy: 2.6, rx: lean }); b.cyl(0, 0.13, -0.14, 0.011, 0.011, 0.9, '#c9d0d0', { rx: lean, seg: 12 }); b.cyl(0, 0.93, -0.235, 0.017, 0.017, 0.16, '#1f1a1d', { rx: lean, seg: 14 });
     });
-    for (const [s, sh, el] of [[1, 'shL', 'elL'], [-1, 'shR', 'elR']] as const) {
-      r.skin(sh, (b) => { b.cyl(0, -0.24, 0, 0.047, 0.04, 0.24, skin); b.sph(0, -0.03, 0, 0.075, dress2); });
-      r.skin(el, (b) => { b.sph(0, 0, 0, 0.041, skin); b.cyl(0, -0.2, 0, 0.05, 0.04, 0.18, glove); b.torus(0, -0.03, 0, 0.045, 0.012, '#d9a51f', { rx: Math.PI / 2 }); b.sph(0, -0.235, 0.01, 0.055, glove, { sy: 1.15 }); b.sph(-s * 0.045, -0.22, 0.03, 0.022, glove); });
-    }
-    for (const [hp, kn] of [['hipL', 'knL'], ['hipR', 'knR']] as const) {
-      r.skin(hp, (b) => { b.cyl(0, -0.38, 0, 0.065, 0.05, 0.38, skin); });
-      r.skin(kn, (b) => { b.sph(0, 0, 0, 0.05, skin); b.cyl(0, -0.36, 0, 0.05, 0.036, 0.36, skin); b.cyl(0, -0.345, 0, 0.044, 0.042, 0.07, '#f7f1e0'); b.box(0, -0.4, 0.045, 0.09, 0.075, 0.21, shoe, { r: 0.035 }); });
-    }
-    const f = this.face, head = r.j.head, at = (o: THREE.Object3D, x: number, y: number, z: number) => { o.position.set(x, y, z); return o; };
-    for (const s of [-1, 1]) {
-      f.eyes.add(at(prop((b) => { b.sph(0, 0, 0, 0.052, '#fffdf4', { sy: 1.25, sz: 0.5 }); }, false), s * 0.07, 0, 0));
-      f.pupils.add(at(prop((b) => { b.sph(0, 0, 0, 0.026, '#22424a', { sz: 0.4 }); b.sph(0.008, 0.01, 0.009, 0.008, '#ffffff', { seg: 6 }); }, false), s * 0.066, 0, 0.024));
-      const brow = prop((b) => { b.box(0, 0, 0, 0.075, 0.018, 0.02, '#6b2a17', { r: 0.008 }); }, false);
-      if (s > 0) f.browL = brow; else f.browR = brow;
-      head.add(at(brow, s * 0.072, 0.29, 0.175));
-    }
-    f.eyes.position.set(0, 0.2, 0.158); f.pupils.position.copy(f.eyes.position);
-    f.mouth = prop((b) => { b.sph(0, 0, 0, 0.034, '#a32b2b', { sz: 0.4 }); }, false);
-    head.add(f.eyes, f.pupils, at(f.mouth, 0, 0.082, 0.17));
-
-    const stick = (fn: Parameters<typeof prop>[0]) => { const g = new THREE.Group(); g.add(prop(fn)); r.body.add(g); return g; };
-    const hand = (fn: Parameters<typeof prop>[0]) => { const m = prop(fn); m.position.set(0, -0.26, 0.05); r.j.elR.add(m); return m; };
-    this.tools.broom = stick((b) => { b.cyl(0, 0.2, 0, 0.014, 0.014, 1.15, '#c79a5a', { seg: 7 }); b.box(0, 0.02, 0, 0.32, 0.18, 0.07, '#e0b653'); b.box(0, 0.19, 0, 0.26, 0.05, 0.08, '#b5322f'); });
-    this.tools.mop = stick((b) => { b.cyl(0, 0.15, 0, 0.014, 0.014, 1.2, '#7fa9c9', { seg: 7 }); for (let i = 0; i < 10; i++) b.cyl(Math.cos(i * 0.63) * 0.09, 0, Math.sin(i * 0.63) * 0.09, 0.02, 0.03, 0.17, i % 2 ? '#efe6d0' : '#d3c7a8', { seg: 6, rz: -Math.cos(i * 0.63) * 0.5, rx: Math.sin(i * 0.63) * 0.5 }); });
-    this.tools.vacuum = stick((b) => { b.box(0, 0.02, 0.1, 0.32, 0.13, 0.28, '#c4473a', { r: 0.04 }); b.cyl(0, 0.13, 0, 0.09, 0.12, 0.52, '#2f6764', { rx: -0.35 }); b.cyl(0, 0.58, -0.24, 0.016, 0.016, 0.5, '#c9d0d0', { rx: -0.35, seg: 7 }); });
-    this.tools.sponge = hand((b) => { b.box(0, -0.05, 0, 0.12, 0.05, 0.09, '#ffd84a', { r: 0.015 }); b.box(0, -0.065, 0, 0.12, 0.02, 0.09, '#5f9a52'); });
-    this.tools.cloth = hand((b) => { b.box(0, -0.05, 0.02, 0.15, 0.03, 0.13, '#7fc0d8', { r: 0.012, rx: 0.2 }); });
-    this.tools.iron = hand((b) => { b.box(0, -0.09, 0.02, 0.1, 0.05, 0.2, '#c9d0d0', { r: 0.02 }); b.box(0, -0.03, 0, 0.03, 0.04, 0.14, '#1f1a1d'); });
-    this.tools.duster = hand((b) => { b.cyl(0, -0.1, 0.1, 0.01, 0.012, 0.3, '#6e4326', { rx: 1.2, seg: 6 }); for (let i = 0; i < 6; i++) b.sph(Math.sin(i * 2) * 0.04, 0.06 + Math.cos(i * 2) * 0.04, 0.27 + i * 0.015, 0.055, i % 2 ? '#e78fae' : '#f3b9cb', { seg: 7 }); });
-    this.tools.spoon = hand((b) => { b.cyl(0, -0.16, 0.02, 0.012, 0.012, 0.3, '#a5703f', { seg: 6 }); });
+    t.sponge = hand((b) => { b.box(0.018, -0.03, 0, 0.034, 0.062, 0.11, '#ffd84a', { r: 0.012, m: 'fabric' }); b.box(0.038, -0.03, 0, 0.012, 0.062, 0.11, '#5f9a52', { r: 0.005, m: 'fabric' }); });
+    t.cloth = hand((b) => { b.box(0.016, -0.075, 0, 0.014, 0.15, 0.17, '#e8a24a', { r: 0.006, m: 'fabric' }); b.box(0.004, -0.02, 0.07, 0.03, 0.05, 0.06, '#e8a24a', { r: 0.012, rx: 0.5, m: 'fabric' }); });
+    t.iron = hand((b) => { // sole plate faces away from the palm, nose toward the thumb
+      b.cyl(0, -0.075, 0, 0.0135, 0.0135, 0.15, '#1f1a1d', { rx: Math.PI / 2, seg: 14 }); for (const s of [-0.06, 0.07]) b.box(0.03, -0.014, s, 0.06, 0.026, 0.02, '#1f1a1d', { r: 0.006 });
+      const g = new THREE.Shape(); g.moveTo(-0.05, -0.1); g.lineTo(0.05, -0.1); g.quadraticCurveTo(0.058, 0.05, 0, 0.14); g.quadraticCurveTo(-0.058, 0.05, -0.05, -0.1);
+      const plate = (x: number, d: number, k: number, c: string) => b.add(new THREE.ExtrudeGeometry(g, { depth: d, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 14 }).scale(k, k, 1).applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0))), x, 0, 0, c);
+      plate(0.058, 0.03, 0.88, '#c4473a'); plate(0.092, 0.012, 1, '#c9d0d0');
+    });
+    const along = (dir: THREE.Vector3) => { const g = new THREE.Group(), m = new THREE.Matrix4().lookAt(new THREE.Vector3(), dir.clone().negate(), new THREE.Vector3(0.01, 1, 0.02)); r.mount('hand_R', g, grip, m); return g; };
+    const rod = (dir: THREE.Vector3, fn: Parameters<typeof prop>[0]) => { const g = along(dir), m = prop(fn); m.rotation.x = Math.PI / 2; g.add(m); return g; }; // +y of the drawing runs along dir
+    const mix = (f: number, p: number, th: number) => H.fingers.clone().multiplyScalar(f).addScaledVector(H.palm, p).addScaledVector(H.thumb, th).normalize();
+    t.duster = rod(mix(0.95, 0.15, 0.45), (b) => { b.cyl(0, -0.09, 0, 0.009, 0.011, 0.26, '#6e4326', { seg: 12 }); b.cyl(0, 0.15, 0, 0.016, 0.012, 0.03, '#cfa046', { seg: 14 }); for (let i = 0; i < 34; i++) { const a = i * 2.4, u = i / 34, q = 0.03 + 0.03 * Math.sin(u * 3); b.sph(Math.cos(a) * q, 0.19 + u * 0.17, Math.sin(a) * q, 0.02, i % 3 ? '#e78fae' : '#f7c6d6', { sy: 2.3, rz: -Math.cos(a) * 0.6, rx: Math.sin(a) * 0.6, seg: 3, m: 'fabric' }); } });
+    t.spoon = rod(mix(0.84, 0, -0.54), (b) => { b.cyl(0, -0.12, 0, 0.0085, 0.0085, 0.3, '#a5703f', { seg: 12 }); b.sph(0, 0.2, 0, 0.026, '#a5703f', { sy: 1.4, sz: 0.4 }); });
+    for (const k in t) t[k as Tool].visible = false;
+    r.play({ idle: 1 }); r.update(0, 100);
   }
+
+  /** One-off gestures. */
+  act(a: 'reach' | 'climb') { this.rig.shot(a, a === 'climb' ? 16 : 12); }
+  /** World position of the business end of whatever she is holding. */
+  toolTip(v: THREE.Vector3) { const k = TOOL[this.anim]; return (k ? this.tools[k] : this.rig.bone('hand_R')).getWorldPosition(v); }
 
   /** Returns true on the frame a foot lands. */
   update(dt: number, t: number, busy = 1): boolean {
-    const r = this.rig, w = t * 6.5 * busy, a = this.anim;
-    const step = a === 'run' ? 0.92 : a === 'crouch' ? 0.5 : 0.62, before = Math.floor(this.phase / Math.PI);
-    this.phase += (this.speed * Math.PI * dt) / step;
-    const stepped = this.speed > 0.3 && Math.floor(this.phase / Math.PI) !== before;
-    r.clear();
-    const both = (x: number, el: number, inw = 0.25) => { r.set('shL', x, 0, -inw); r.set('shR', x, 0, inw); r.set('elL', el); r.set('elR', el); };
-    const sway = Math.sin(w);
-    switch (a) {
-      case 'idle': {
-        const br = Math.sin(t * 2.1); r.set('torso', 0.02 + br * 0.015); r.set('head', 0, Math.sin(t * 0.6) * 0.35); r.set('shL', 0.05, 0, 0.16 + br * 0.02); r.set('shR', 0.05, 0, -0.16 - br * 0.02); r.set('elL', -0.35); r.set('elR', -0.35); r.lift(0, br * 0.004); break;
+    const r = this.rig, a = this.anim, sp = this.speed, moving = a === 'walk' || a === 'run' || (a === 'crouch' && sp > 0.2);
+    let stepped = false;
+    if (moving) {
+      if ((r.busy === 'reach' || r.busy === 'climb') && sp > 1) r.stopShot();
+      if (a === 'crouch') r.play({ sneak: 1 }, sp / STRIDE.sneak, true);
+      else { // a brisk walk already borrows from the run
+        const k = clamp((sp - 1.1) / (PLAYER.run - 1.1), 0, 1), run = a === 'run' ? 0.97 : Math.min(0.55, k * 1.25); // walk keeps a sliver, so its phase can count footsteps
+        r.play({ walk: 1 - run, run }, sp / (STRIDE.walk + (STRIDE.run - STRIDE.walk) * run), true);
       }
-      case 'walk': r.stride(this.phase, 0.55, 0.5, 0.025); r.set('elL', -0.5); r.set('elR', -0.5); r.set('torso', 0.05, Math.sin(this.phase) * 0.09); r.set('hips', 0, -Math.sin(this.phase) * 0.12, Math.cos(this.phase) * 0.04); break;
-      case 'run': r.stride(this.phase, 0.95, 0.95, 0.075); r.set('elL', -1.6); r.set('elR', -1.6); r.set('torso', 0.32, Math.sin(this.phase) * 0.18); r.set('head', -0.2); break;
-      case 'crouch': {
-        r.stride(this.phase, Math.min(0.35, this.speed * 0.4), 0.15, 0); const s = Math.sin(this.phase) * Math.min(0.3, this.speed * 0.4);
-        r.set('hipL', -1.25 - s); r.set('hipR', -1.25 + s); r.set('knL', 1.75); r.set('knR', 1.75); r.set('torso', 0.55); r.set('head', -0.45, Math.sin(t * 1.4) * 0.3); both(-0.8, -1.5, 0.15); r.lift(0, -0.27); break;
-      }
-      case 'fear': case 'hide': {
-        const sh = Math.sin(t * 46) * 0.03; r.set('torso', -0.1, sh); r.set('head', -0.05, Math.sin(t * 3) * 0.25, sh); both(-1.2, -2.25, 0.32); r.set('hipL', -0.25, 0, -0.06); r.set('hipR', -0.25, 0, 0.06); r.set('knL', 0.5); r.set('knR', 0.5); r.lift(sh * 0.2, -0.04);
-        if (a === 'hide') { r.set('hipL', -1.3); r.set('hipR', -1.3); r.set('knL', 1.9); r.set('knR', 1.9); r.lift(0, -0.3); } break;
-      }
-      case 'wash': r.set('torso', 0.32); r.set('head', 0.2); both(-0.95, -0.55, 0.18); r.set('shR', -0.95 + Math.cos(w * 1.4) * 0.16, 0, 0.18 + sway * 0.2); r.set('elR', -0.55 + sway * 0.12); r.set('hips', 0, sway * 0.05); break;
-      case 'cook': r.set('torso', 0.16); r.set('head', 0.25); both(-1.05, -0.7, 0.1); r.set('shR', -1.05 + Math.cos(w) * 0.14, 0, 0.1 + sway * 0.16); r.set('shL', 0, 0, 0.7); r.set('elL', -1.4, 0, -1.2); break;
-      case 'scrub': r.set('torso', 0.75); r.set('head', -0.2); r.set('hipL', -1.45); r.set('hipR', -1.1); r.set('knL', 2.1); r.set('knR', 2.2); both(-1.1, -0.2, 0.05); r.set('shR', -1.05 + sway * 0.25, 0, 0.1 + Math.cos(w) * 0.25); r.lift(0, -0.4); break;
-      case 'wipe': r.set('torso', -0.03, sway * 0.12); r.set('head', -0.2); r.set('shR', -1.9 + Math.cos(w) * 0.22, 0, sway * 0.4); r.set('elR', -0.35); r.set('shL', -0.2, 0, 0.5); r.set('elL', -1.5, 0, -0.9); r.lift(0, Math.abs(sway) * 0.02); break;
-      case 'dust': r.set('torso', -0.08, sway * 0.22); r.set('head', -0.3); r.set('shR', -2.25 + Math.cos(w * 0.5) * 0.45, 0, sway * 0.35); r.set('elR', -0.3 + sway * 0.25); r.set('shL', 0.1, 0, 0.25); break;
-      case 'sweep': case 'mop': case 'vacuum': {
-        r.set('torso', a === 'vacuum' ? 0.22 : 0.16, sway * 0.28); r.set('head', 0.22); r.set('shL', -1.0 - sway * 0.14, 0, -0.3); r.set('shR', -0.75 + sway * 0.14, 0, 0.32); r.set('elL', -0.75); r.set('elR', -0.65);
-        r.set('hipL', -0.2 + sway * 0.12); r.set('hipR', 0.15 - sway * 0.12); r.lift(sway * 0.03, 0); break;
-      }
-      case 'tidy': r.set('torso', 0.45 + sway * 0.28); r.set('head', 0.05); both(-1.15 - sway * 0.35, -0.35, 0.05); r.set('hipL', -0.35 - sway * 0.15); r.set('hipR', -0.35 - sway * 0.15); r.set('knL', 0.6 + sway * 0.3); r.set('knR', 0.6 + sway * 0.3); r.lift(0, -0.05 - (sway + 1) * 0.035); break;
-      case 'fold': { const o = Math.sin(w * 0.55); r.set('torso', 0.2); r.set('head', 0.28); r.set('shL', -1.0, 0, 0.2 + o * 0.42 - 0.2); r.set('shR', -1.0, 0, -0.2 - o * 0.42 + 0.2); r.set('elL', -0.7 - o * 0.3); r.set('elR', -0.7 - o * 0.3); break; }
-      case 'iron': r.set('torso', 0.22, sway * 0.16); r.set('head', 0.25); r.set('shR', -0.95, 0, sway * 0.42); r.set('elR', -0.5); r.set('shL', -0.8, 0, -0.1); r.set('elL', -0.6); break;
-      case 'press': r.set('torso', 0.35); r.set('shR', -1.25 + Math.max(0, sway) * 0.2, 0, 0.15); r.set('elR', -0.25); r.set('shL', -0.9); r.set('elL', -0.6); break;
-      case 'buried': r.set('hipL', -1.5, 0, 0.2); r.set('hipR', -1.5, 0, -0.2); r.set('head', Math.sin(t * 5) * 0.12, 0, Math.sin(t * 4) * 0.28); r.lift(0, -0.72); break;
-      case 'cheer': { const h = Math.abs(Math.sin(t * 5)); r.set('shL', -2.9, 0, 0.25 + h * 0.2); r.set('shR', -2.9, 0, -0.25 - h * 0.2); r.set('elL', -0.2); r.set('elR', -0.2); r.set('head', -0.15); r.set('knL', (1 - h) * 0.3); r.set('knR', (1 - h) * 0.3); r.lift(0, h * 0.13); break; }
-    }
-    if (this.fear > 0.3 && (a === 'walk' || a === 'crouch')) r.set('head', a === 'crouch' ? -0.45 : 0, Math.sin(t * 4) * 0.7);
-    r.update(dt, a === 'run' || a === 'walk' ? 18 : 12);
+    } else if (a === 'idle') { r.play({ idle: 1 }); if ((this.bored -= dt) < 0) { this.bored = 7 + Math.random() * 8; if (!r.busy) r.shot('fidget', 7); } }
+    else r.play({ [a]: 1 }, a === 'hide' || a === 'fear' || a === 'buried' || a === 'cheer' || a === 'crouch' ? 1 : busy);
+    if (a !== 'idle') { this.bored = Math.max(this.bored, 4); if (r.busy === 'fidget') r.stopShot(); }
+    r.update(dt, a === 'run' || a === 'walk' ? 14 : 9);
+    if (moving && sp > 0.3) { const h = Math.floor(r.phaseOf(a === 'crouch' ? 'sneak' : 'walk') * 2); stepped = h !== this.half; this.half = h; }
 
-    const tool = TOOL[a];
+    const tool = r.busy ? undefined : TOOL[a];
     for (const k in this.tools) this.tools[k as Tool].visible = k === tool;
-    if (a === 'sweep') { this.tools.broom.position.set(sway * 0.3, 0.01, 0.48); this.tools.broom.rotation.set(-0.3, 0, -sway * 0.32); }
-    if (a === 'mop') { this.tools.mop.position.set(sway * 0.34, 0.01, 0.52 + Math.cos(w * 2) * 0.05); this.tools.mop.rotation.set(-0.33, 0, -sway * 0.34); }
-    if (a === 'vacuum') { this.tools.vacuum.position.set(0, 0, 0.62 + sway * 0.18); this.tools.vacuum.rotation.set(0, 0, 0); }
-
-    const f = this.face, fr = this.fear;
-    this.blink -= dt; if (this.blink < -0.12) this.blink = 1.5 + Math.random() * 3;
-    const lid = this.blink < 0 ? 0.1 : 1, e = 1 + fr * 0.35;
-    f.eyes.scale.set(e, e * lid, e); f.pupils.scale.set(e, 1, 1); for (const p of f.pupils.children) p.scale.set(1 - fr * 0.45, lid * (1 - fr * 0.4), 1 - fr * 0.4);
-    f.pupils.position.x = damp(f.pupils.position.x, Math.sin(t * 1.3) * 0.01, 8, dt);
-    f.pupils.position.z = 0.158 + fr * 0.014; // stay in front of the widened eyes
-    f.browL.position.y = f.browR.position.y = 0.29 + fr * 0.035; f.browL.rotation.z = -0.1 - fr * 0.4; f.browR.rotation.z = 0.1 + fr * 0.4;
-    const open = a === 'cheer' ? 1.1 : fr; f.mouth.scale.set(a === 'cheer' ? 1.6 : 1.1 - open * 0.2, 0.28 + open * 0.95, 1);
+    this.expression(dt, t);
     return stepped;
   }
-  dispose() { this.rig.root.traverse((o) => { if (o instanceof THREE.Mesh && o.material !== MAT.solid) (o.material as THREE.Material).dispose(); }); }
+
+  private expression(dt: number, t: number) {
+    const r = this.rig, a = this.anim, fr = this.fear, g = this.gaze, happy = a === 'cheer', working = a in TOOL || a === 'tidy' || a === 'fold' || a === 'press';
+    // Eyes dart about on their own, or lock on to trouble. The head follows part of the way.
+    if ((g.t -= dt) < 0) { g.t = (fr > 0.4 ? 0.35 : 1.2) + Math.random() * (fr > 0.4 ? 0.6 : 2.2); g.x = (Math.random() - 0.5) * (0.5 + fr * 0.7); g.y = (Math.random() - 0.5) * 0.25; }
+    let ex = working ? 0 : g.x, ey = working ? 0.18 : g.y, hy = 0;
+    if (this.look && !working && a !== 'buried' && a !== 'cheer' && a !== 'run') {
+      const p = r.root.position, yaw = angleDiff(r.root.rotation.y, Math.atan2(this.look.x - p.x, this.look.z - p.z));
+      if (Math.abs(yaw) < 2.2) { hy = clamp(yaw, -1.05, 1.05) * clamp(fr * 1.6 + 0.25, 0, 0.9); ex = clamp(yaw - hy, -0.5, 0.5); ey = -0.05; }
+    }
+    this.head.y = damp(this.head.y, hy, 7, dt); this.head.x = damp(this.head.x, ex, 22, dt);
+    if (Math.abs(this.head.y) > 0.003) r.turn('head', 0, this.head.y, 0, true);
+    for (const s of ['L', 'R']) r.turn(`eye_${s}`, ey, this.head.x);
+    this.blink -= dt; if (this.blink < -0.13) this.blink = 1.4 + Math.random() * 3.2;
+    const shut = this.blink < 0 ? Math.sin((-this.blink / 0.13) * Math.PI) : 0, lid = a === 'buried' ? 0.5 + 0.2 * Math.sin(t * 3) : happy ? 0.5 : (working ? 0.42 : 0.24) - fr * 0.4;
+    for (const s of ['L', 'R']) r.turn(`lid_${s}`, lid + (1.42 - lid) * shut);
+    for (const [s, k] of [['L', 1], ['R', -1]] as const) r.turn(`brow_${s}`, -fr * 0.16 - (happy ? 0.12 : 0), 0, -k * fr * 0.42);
+    r.mouth({ scared: happy ? 0 : clamp(fr * 1.3 - 0.2, 0, 1), smile: happy ? 1 : a === 'cook' || a === 'dust' ? 0.35 : 0, open: a === 'buried' ? 0.5 + 0.3 * Math.sin(t * 7) : happy ? 0.25 : r.busy === 'fidget' ? 0.12 : 0 }, dt);
+    const y = r.bone('hips').getWorldPosition(this.v).y, vy = dt > 0 ? clamp((y - this.lastY) / dt, -2, 2) : 0; this.lastY = y;
+    r.turn('bun', this.bun.update(vy * 0.5, dt));
+  }
+  dispose() { this.rig.dispose(); }
 }

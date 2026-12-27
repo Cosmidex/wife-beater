@@ -10,6 +10,7 @@ const PIVOT = 1.42, DIST = 2.7, SHOULDER = 0.42;
 export class CameraController {
   yaw = Math.PI; pitch = 0.22;
   shake = 0;
+  private bob = 0; private fov = 66;
   private dist = DIST;
   private height = PIVOT;
   private pos = new THREE.Vector3();
@@ -38,7 +39,7 @@ export class CameraController {
       const y = spot.yaw + this.peek.yaw, q = this.peek.pitch;
       want.set(...spot.cam);
       aim.set(Math.sin(y) * Math.cos(q), -Math.sin(q), Math.cos(y) * Math.cos(q)).multiplyScalar(4).add(want);
-      p.model.rig.root.visible = this.blend < 0.35;
+      p.model.rig.root.visible = this.blend < 0.6;
     } else {
       // With her back to a wall the camera rises so it looks over her instead of into her hair.
       const cramped = clamp((2.1 - this.dist) / 1.2, 0, 1) * 0.42;
@@ -56,12 +57,16 @@ export class CameraController {
       p.model.rig.root.visible = this.dist > 0.95;
     }
     if (this.blend < 1) {
-      this.blend = Math.min(1, this.blend + dt * 2.4);
+      this.blend = Math.min(1, this.blend + dt * 1.9);
       const e = 1 - Math.pow(1 - this.blend, 3);
       this.pos.lerp(want, e); this.look.lerp(aim, e);
     } else { this.pos.copy(want); this.look.copy(aim); }
+    // Running widens the lens and adds a footfall bounce; hiding closes in.
+    const run = !spot && p.running && p.speed > 2.6 ? 1 : 0; this.bob = damp(this.bob, run, 6, dt); this.zoom(spot ? 60 : 66 + this.bob * 7, 5, dt);
     this.apply(t);
+    if (this.bob > 0.01) { this.cam.position.y += Math.abs(Math.sin(t * 7.8)) * 0.028 * this.bob; this.cam.rotateZ(Math.sin(t * 7.8) * 0.004 * this.bob); }
   }
+  private zoom(to: number, k: number, dt: number) { this.fov = damp(this.fov, to, k, dt); if (Math.abs(this.cam.fov - this.fov) > 0.02) { this.cam.fov = this.fov; this.cam.updateProjectionMatrix(); } }
 
   private apply(t: number) {
     this.cam.position.copy(this.pos); this.cam.lookAt(this.look);
@@ -76,7 +81,7 @@ export class CameraController {
     const f = this.world.cast(target.x, 1.1, target.z, target.x + dx, Math.min(2.6, height), target.z + dz, 0.12);
     const want = new THREE.Vector3(target.x + dx * f, 1.1 + (Math.min(2.6, height) - 1.1) * f, target.z + dz * f);
     this.pos.lerp(want, 1 - Math.exp(-k * dt)); this.look.lerp(target, 1 - Math.exp(-k * 1.5 * dt));
-    this.apply(t);
+    this.zoom(54, 3, dt); this.apply(t);
   }
   /** Direction with the most room for a camera around this point. */
   bestAngle(x: number, z: number, dist: number, prefer: number) {
@@ -91,6 +96,7 @@ export class CameraController {
 
   /** Slow drift through the house behind the main menu. */
   menu(t: number) {
+    this.zoom(58, 100, 1);
     const shots = [
       { a: [4.7, 1.65, 14.2], b: [6.2, 1.6, 13.6], l: [6.4, 1.1, 8.8] }, { a: [2, 1.55, 7.5], b: [5.5, 1.55, 7.5], l: [19, 1.3, 7.5] },
       { a: [6, 1.7, 5.9], b: [5, 1.75, 6], l: [2.4, 1, 0.8] }, { a: [18.9, 1.5, 9.1], b: [18.4, 1.55, 9.4], l: [17.2, 0.9, 12.3] }, { a: [18.7, 1.75, 5.7], b: [18, 1.7, 5.9], l: [15.8, 0.9, 1] },

@@ -8,6 +8,18 @@ export interface ChoreProp { group: THREE.Group; set(p: number, t: number): void
 
 const CLOTH = ['#d9705a', '#7fa9c9', '#e0b653', '#e4d6b0', '#8f6a9a', '#6f9a92'];
 
+/** A dinner plate with a rim. */
+const plate = () => new THREE.LatheGeometry([[0, 0], [0.09, 0], [0.105, 0.006], [0.165, 0.022], [0.167, 0.026], [0.105, 0.012], [0.09, 0.006], [0, 0.005]].map(([r, h]) => new THREE.Vector2(r, h)), 36);
+/** A dropped piece of clothing: a flattened ball crumpled into folds. */
+export function rag(seed: number, r: number) {
+  const g = new THREE.SphereGeometry(r, 40, 26), p = g.attributes.position, v = new THREE.Vector3(), f = (a: number, b: number, c: number) => Math.sin(a * 3.1 + seed) * Math.cos(b * 2.7 - seed * 1.7) + Math.sin(c * 3.7 + seed * 2.3);
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i).normalize(); const w = f(v.x + v.y, v.z, v.x - v.z), ridge = 1 - Math.abs(Math.sin((v.x * 2.4 + v.z * 1.7 + w * 0.5) * 3 + seed)), out = r * (1 + 0.2 * w + 0.16 * ridge);
+    p.setXYZ(i, v.x * out * 1.15, v.y * out * (v.y < 0 ? 0.2 : 0.42 + 0.2 * ridge), v.z * out);
+  }
+  g.computeVertexNormals(); return g;
+}
+
 export function buildChoreProps(): Record<ChoreId, ChoreProp> {
   const make = (set: (g: THREE.Group) => (p: number, t: number) => void): ChoreProp => { const group = new THREE.Group(); return { group, set: set(group) }; };
   const add = (g: THREE.Group, fn: (b: Builder) => void) => { const m = prop(fn); g.add(m); return m; };
@@ -17,16 +29,14 @@ export function buildChoreProps(): Record<ChoreId, ChoreProp> {
     messy.forEach((m, i) => { m.visible = p < (i + 1) / (messy.length + 0.01) - 0.001 || p === 0; });
     tidy.forEach((m, i) => { m.visible = p >= (i + 1) / tidy.length - 0.02; });
   };
-  const crumple = (g: THREE.Group, x: number, y: number, z: number, c: string, i: number) => add(g, (b) => {
-    b.sph(x, y + 0.05, z, 0.15, c, { sx: 1.3, sy: 0.42, ry: i, seg: 8 }); b.sph(x + 0.12, y + 0.06, z + 0.06, 0.11, c, { sy: 0.6, sz: 1.5, ry: i * 2, seg: 7 }); b.box(x - 0.14, y, z - 0.05, 0.2, 0.05, 0.12, c, { ry: i * 1.3, rz: 0.2 });
-  });
-  const stack = (g: THREE.Group, x: number, y: number, z: number, n: number) => Array.from({ length: n }, (_, i) => add(g, (b) => { b.box(x, y + i * 0.07, z, 0.36, 0.065, 0.3, CLOTH[i % 6], { r: 0.025 }); }));
+  const crumple = (g: THREE.Group, x: number, y: number, z: number, c: string, i: number) => add(g, (b) => { b.as('fabric').add(rag(i, 0.2), x, y + 0.045, z, c); });
+  const stack = (g: THREE.Group, x: number, y: number, z: number, n: number) => Array.from({ length: n }, (_, i) => add(g, (b) => { b.as('fabric'); for (const k of [0, 1]) b.box(x + (k ? 0.006 : 0), y + i * 0.07 + k * 0.033, z, 0.36 - k * 0.012, 0.032, 0.3, CLOTH[i % 6], { r: 0.015 }); }));
 
   return {
     dishes: make((g) => {
-      const messy = Array.from({ length: 7 }, (_, i) => add(g, (b) => { b.cyl(2.5 + (i % 2) * 0.05, 0.94 + i * 0.045, 0.42 + (i % 3) * 0.02, 0.17, 0.11, 0.035, i % 2 ? '#d8c9a4' : '#c7d3cf', { rx: (i % 3 - 1) * 0.12 }); b.sph(2.56, 0.985 + i * 0.045, 0.4, 0.05, '#7a4a22', { sy: 0.3, seg: 6 }); })).reverse();
+      const messy = Array.from({ length: 7 }, (_, i) => add(g, (b) => { b.add(plate(), 2.5 + (i % 2) * 0.05, 0.935 + i * 0.03, 0.42 + (i % 3) * 0.02, i % 2 ? '#d8c9a4' : '#c7d3cf', { rx: (i % 3 - 1) * 0.1 }); b.sph(2.56, 0.95 + i * 0.03, 0.4, 0.045, '#7a4a22', { sy: 0.3, seg: 6 }); })).reverse();
       const mugs = add(g, (b) => { b.cyl(2.85, 0.93, 0.5, 0.06, 0.05, 0.12, '#d9583f'); b.cyl(2.83, 1.05, 0.48, 0.06, 0.05, 0.11, '#e0b653', { rz: 0.3 }); });
-      const tidy = Array.from({ length: 7 }, (_, i) => add(g, (b) => { b.cyl(3.3 + i * 0.075, 0.97, 0.42, 0.16, 0.16, 0.022, '#f2ead6', { rz: Math.PI / 2 - 0.15 }); }));
+      const tidy = Array.from({ length: 7 }, (_, i) => add(g, (b) => { b.add(plate(), 3.3 + i * 0.075, 1.07, 0.42, '#f2ead6', { rz: Math.PI / 2 - 0.15 }); }));
       const foam = add(g, (b) => { for (let i = 0; i < 12; i++) b.sph(2.3 + (i % 6) * 0.12, 0.95, 0.3 + (i % 3) * 0.12, 0.06, '#ffffff', { seg: 7 }); });
       const f = swap(messy, tidy);
       return (p) => { f(p); mugs.visible = p < 0.5; foam.visible = p > 0 && p < 1; };
@@ -38,10 +48,9 @@ export function buildChoreProps(): Record<ChoreId, ChoreProp> {
     }),
     cook: make((g) => {
       const raw = add(g, (b) => { b.box(3.75, 0.92, 0.4, 0.3, 0.03, 0.24, '#a5703f'); b.sph(3.72, 1, 0.4, 0.1, '#a83a3a', { sx: 1.3 }); b.cyl(3.85, 0.95, 0.33, 0.01, 0.03, 0.18, '#e08a3a', { rz: 1.4 }); });
-      const pot = add(g, (b) => { b.cyl(4.3, 0.93, 0.45, 0.2, 0.18, 0.2, '#c4473a'); b.torus(4.3, 1.12, 0.45, 0.2, 0.015, '#8b2a20', { rx: Math.PI / 2 }); });
+      add(g, (b) => { b.as('gloss').cyl(4.3, 0.935, 0.45, 0.19, 0.17, 0.17, '#c4473a', { seg: 32 }); b.torus(4.3, 1.105, 0.45, 0.19, 0.012, '#8b2a20', { rx: Math.PI / 2, seg: 32 }); for (const s of [-1, 1]) b.torus(4.3 + s * 0.2, 1.05, 0.45, 0.035, 0.01, '#8b2a20', { rx: Math.PI / 2 }); b.cyl(4.3, 1.09, 0.45, 0.175, 0.175, 0.01, '#4a2412'); });
       const roast = add(g, (b) => { b.sph(4.3, 1.14, 0.45, 0.15, '#7a3f1d', { sy: 0.6 }); for (let i = 0; i < 6; i++) b.sph(4.3 + Math.cos(i) * 0.14, 1.12, 0.45 + Math.sin(i) * 0.14, 0.035, i % 2 ? '#e08a3a' : '#7fa045', { seg: 6 }); });
-      const steam = Array.from({ length: 4 }, () => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff2dd, transparent: true, depthWrite: false })); g.add(m); return m; });
-      return (p, t) => { raw.visible = p < 0.15; roast.visible = p > 0.55; pot.visible = true; steam.forEach((s, i) => { const k = (t * 0.6 + i / 4) % 1; s.visible = p > 0.1 && p < 1; s.position.set(4.3 + Math.sin(t * 2 + i) * 0.05, 1.2 + k * 0.6, 0.45); s.scale.setScalar(0.6 + k); s.material.opacity = 0.35 * (1 - k); }); };
+      return (p) => { raw.visible = p < 0.15; roast.visible = p > 0.55; };
     }),
     sweep: make((g) => {
       const d = floorDecal(g, 'dirt', 2.1, 6.4, 12.3), d2 = floorDecal(g, 'dirt', 1.2, 7.4, 13);

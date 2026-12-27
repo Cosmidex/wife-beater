@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Game } from './game/Game';
+import { loadModels } from './game/characters/Actor';
 import { useGame } from './store/gameStore';
 import { HUD } from './ui/HUD';
 import { MainMenu } from './ui/MainMenu';
@@ -17,11 +18,11 @@ export function App() {
   useEffect(() => {
     let g: Game | undefined, gone = false;
     // Wait for the display font so in-world signs are not drawn with a fallback.
-    void document.fonts.load('40px "Bowlby One"').catch(() => {}).then(() => {
+    void Promise.all([document.fonts.load('40px "Bowlby One"').catch(() => {}), loadModels()]).then(async () => {
       if (gone) return;
-      try { g = new Game(host.current!); setGame(g); if (import.meta.env.DEV) { window.__game = g; window.__store = useGame; } }
-      catch (e) { console.error(e); setError('This game needs WebGL 2. Turn on hardware acceleration in your browser settings, then reload the page.'); }
-    });
+      try { g = new Game(host.current!); await g.start(); if (gone) return; setGame(g); if (import.meta.env.DEV) { window.__game = g; window.__store = useGame; } }
+      catch (e) { console.error(e); g?.dispose(); if (gone) return; setError(g ? 'The house could not be drawn. Reload the page, or update your graphics driver.' : 'This game needs WebGL 2. Turn on hardware acceleration in your browser settings, then reload the page.'); }
+    }, (e) => { console.error(e); if (!gone) setError('The characters could not be loaded. Check your connection, then reload the page.'); });
     return () => { gone = true; g?.dispose(); };
   }, []);
   useEffect(() => { game?.applySettings(settings); }, [game, settings]);

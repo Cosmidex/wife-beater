@@ -1,8 +1,13 @@
+import * as THREE from 'three';
 import type { CollisionWorld } from '../physics/Collision';
 import type { Builder } from './Builder';
+import { CupboardDoors } from './Door';
+
+export interface Picture { x: number; y: number; z: number; w: number; h: number; axis: 'x' | 'z' }
 
 /** Static furniture. Every piece adds its collider right next to its geometry so they cannot drift apart. */
 export function furnish(b: Builder, g: Builder, w: CollisionWorld) {
+  const cupboards: CupboardDoors[] = [], pictures: Picture[] = [];
   const wood = '#6e4326', dark = '#4a2b1b', cream = '#e4d6b0', mint = '#7fb0a0', brass = '#cfa046';
   const legs = (x0: number, z0: number, x1: number, z1: number, h: number, c: string, t = 0.06) => {
     for (const x of [x0 + t, x1 - t]) for (const z of [z0 + t, z1 - t]) b.box(x, 0, z, t, h, t, c);
@@ -16,29 +21,42 @@ export function furnish(b: Builder, g: Builder, w: CollisionWorld) {
   };
   const plant = (x: number, z: number, s = 1) => {
     b.cyl(x, 0, z, 0.17 * s, 0.12 * s, 0.3 * s, '#a8573a');
-    for (let i = 0; i < 9; i++) { const a = i * 2.4, r = 0.1 + (i % 3) * 0.07; b.sph(x + Math.cos(a) * r * s, (0.45 + i * 0.07) * s, z + Math.sin(a) * r * s, 0.11 * s, i % 2 ? '#4f7445' : '#3c5c38', { sy: 1.7, rz: Math.cos(a) * 0.6, seg: 7 }); }
+    b.torus(x, 0.29 * s, z, 0.165 * s, 0.018 * s, '#a8573a', { rx: Math.PI / 2 }); b.cyl(x, 0.25 * s, z, 0.155 * s, 0.155 * s, 0.03 * s, '#2a1a12', { m: 'fabric' });
+    for (let i = 0; i < 22; i++) { // arching blades, longest in the middle
+      const a = i * 2.4, reach = (0.12 + (i % 5) * 0.045) * s, top = (0.95 - (i % 5) * 0.1) * s, n = 7, w0 = 0.036 * s, P: number[] = [], I: number[] = [], sx = -Math.sin(a), sz = Math.cos(a);
+      for (let k = 0; k <= n; k++) { const u = k / n, q = 0.03 * s + reach * u * u * 1.5, y = 0.28 * s + (top - 0.28 * s) * (1 - (1 - u) ** 1.7) - 0.16 * s * u ** 4, h = w0 * Math.sin(Math.PI * Math.min(1, u * 0.86 + 0.13)); for (const e of [-1, 0, 1]) P.push(Math.cos(a) * q + sx * e * h, y + Math.abs(e) * h * 0.35, Math.sin(a) * q + sz * e * h); }
+      for (let k = 0; k < n; k++) for (const e of [0, 1]) { const o = k * 3 + e; I.push(o, o + 1, o + 3, o + 1, o + 4, o + 3, o, o + 3, o + 1, o + 1, o + 3, o + 4); }
+      b.add(blade(P, I), x, 0, z, i % 3 ? '#4f7445' : '#3c5c38');
+    }
     w.add(x - 0.17 * s, z - 0.17 * s, x + 0.17 * s, z + 0.17 * s, 0.9 * s);
   };
   /** Tall cupboard whose front faces `face`. Slatted doors hint that you can peek out. */
   const cupboard = (x0: number, z0: number, x1: number, z1: number, h: number, c: string, c2: string, face: '-x' | '+x' | '-z' | '+z') => {
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, W = x1 - x0, D = z1 - z0;
-    b.box(cx, 0, cz, W, h, D, c); b.box(cx, h, cz, W + 0.08, 0.06, D + 0.08, dark);
+    b.box(cx, 0, cz, W, h, D, c); b.box(cx, h, cz, W + 0.08, 0.06, D + 0.08, dark); b.box(cx, 0, cz, W + 0.04, 0.08, D + 0.04, dark);
+    const doors = new CupboardDoors(cx, cz); cupboards.push(doors);
     const alongX = face.endsWith('z'), n = face[0] === '-' ? -1 : 1, len = alongX ? W : D;
     const f = alongX ? cz + (n * D) / 2 : cx + (n * W) / 2;
-    const put = (s: number, y: number, l: number, hh: number, t: number, col: string) => alongX ? b.box(cx + s, y, f + n * t / 2, l, hh, t, col) : b.box(f + n * t / 2, y, cz + s, t, hh, l, col);
+    const put = (q: Builder, s: number, y: number, l: number, hh: number, t: number, col: string, m?: 'paint') => alongX ? q.box(cx + s, y, f + n * t / 2, l, hh, t, col, { m }) : q.box(f + n * t / 2, y, cz + s, t, hh, l, col, { m });
+    put(b, 0, 0.12, len - 0.08, h - 0.2, 0.004, '#0d0908', 'paint'); // the dark inside, seen when the doors open
+    for (let i = 0; i < 6; i++) put(b, (i - 2.5) * (len / 7), h * 0.42, len / 9, h * 0.46, 0.008, ['#3a2a33', '#2c3a3a', '#43342a'][i % 3], 'paint');
     for (const s of [-1, 1]) {
-      put(s * len / 4, 0.1, len / 2 - 0.05, h - 0.18, 0.03, c2);
-      for (let i = 0; i < 7; i++) put(s * len / 4, h * 0.56 + i * 0.075, len / 2 - 0.18, 0.035, 0.05, dark);
-      alongX ? b.sph(cx + s * 0.07, h * 0.48, f + n * 0.06, 0.03, brass) : b.sph(f + n * 0.06, h * 0.48, cz + s * 0.07, 0.03, brass);
+      const hinge = s * (len / 2 - 0.02), dir = alongX ? s * n : -s * n;
+      doors.leaf(alongX ? cx + hinge : f, alongX ? f : cz + hinge, dir, (q) => {
+        put(q, s * len / 4, 0.1, len / 2 - 0.03, h - 0.16, 0.03, c2);
+        for (const e of [-1, 1]) put(q, s * len / 4 + e * (len / 4 - 0.06), 0.14, 0.05, h - 0.24, 0.042, c2);
+        for (let i = 0; i < 9; i++) put(q, s * len / 4, h * 0.54 + i * 0.066, len / 2 - 0.2, 0.034, 0.046, dark);
+        put(q, s * len / 4, h * 0.12, len / 2 - 0.22, h * 0.32, 0.038, c);
+        alongX ? q.sph(cx + s * 0.06, h * 0.48, f + n * 0.065, 0.026, brass) : q.sph(f + n * 0.065, h * 0.48, cz + s * 0.06, 0.026, brass);
+      });
     }
     w.add(x0, z0, x1, z1, h);
   };
   const lamp = (x: number, y: number, z: number) => { b.cyl(x, y, z, 0.03, 0.08, 0.26, brass); g.cyl(x, y + 0.24, z, 0.1, 0.17, 0.2, '#ffd08a'); };
   const picture = (x: number, y: number, z: number, pw: number, ph: number, c: string, axis: 'x' | 'z') => {
     axis === 'x' ? b.box(x, y, z, pw, ph, 0.04, brass) : b.box(x, y, z, 0.04, ph, pw, brass);
-    axis === 'x' ? b.box(x, y + 0.04, z, pw - 0.08, ph - 0.08, 0.055, c) : b.box(x, y + 0.04, z, 0.055, ph - 0.08, pw - 0.08, c);
-    const s = 0.066; // little portrait blob
-    axis === 'x' ? b.sph(x, y + ph * 0.55, z, s, '#e2b48d') : b.sph(x, y + ph * 0.55, z, s, '#e2b48d');
+    axis === 'x' ? b.box(x, y + 0.035, z, pw - 0.07, ph - 0.07, 0.048, c, { m: 'wood' }) : b.box(x, y + 0.035, z, 0.048, ph - 0.07, pw - 0.07, c, { m: 'wood' });
+    pictures.push({ x, y: y + ph / 2, z, w: pw - 0.1, h: ph - 0.1, axis });
   };
 
   // ---------------------------------------------------------------- Kitchen
@@ -71,7 +89,7 @@ export function furnish(b: Builder, g: Builder, w: CollisionWorld) {
   // ---------------------------------------------------------------- Bathroom
   b.box(7.55, 0, 1.2, 0.86, 0.58, 1.8, '#e9e4d6', { r: 0.14 }); b.box(7.55, 0.5, 1.2, 0.66, 0.1, 1.56, '#9fc6c6', { r: 0.05 });
   b.cyl(7.55, 0.6, 0.24, 0.02, 0.02, 0.2, '#c9d0d0'); b.cyl(8.02, 2.02, 1.2, 0.015, 0.015, 2.1, '#c9d0d0', { rx: Math.PI / 2 });
-  for (let i = 0; i < 15; i++) b.box(8.0 + (i % 2) * 0.035, 0.2, 0.32 + i * 0.128, 0.03, 1.82, 0.13, i % 2 ? '#d9705a' : '#efe3c4');
+  for (let i = 0; i < 30; i++) b.cyl(8.0 + (i % 2) * 0.03, 0.2, 0.29 + i * 0.064, 0.036, 0.044, 1.82, i % 4 < 2 ? '#d9705a' : '#efe3c4', { seg: 10 });
   w.add(7.1, 0.2, 8.06, 2.2, 2);
   b.box(9.4, 0.4, 0.24, 0.42, 0.4, 0.2, '#e9e4d6', { r: 0.05 }); b.cyl(9.4, 0, 0.56, 0.17, 0.13, 0.38, '#e9e4d6'); b.cyl(9.4, 0.38, 0.58, 0.22, 0.2, 0.06, '#d9705a'); w.add(9.15, 0.1, 9.65, 0.82, 0.8);
   cupboard(7.1, 3.4, 7.7, 4.8, 2.05, '#d7ccb0', '#e6dcc2', '+x');
@@ -79,7 +97,7 @@ export function furnish(b: Builder, g: Builder, w: CollisionWorld) {
   for (const z of [3.05, 3.65, 4.25, 4.75]) b.box(11.33, 0.12, z, 0.02, 0.58, 0.46, '#84aea6');
   b.cyl(11.58, 0.83, 3.3, 0.23, 0.18, 0.05, '#f2efe4', { seg: 20 }); b.cyl(11.58, 0.86, 3.3, 0.18, 0.18, 0.025, '#a9bcbb', { seg: 20 }); b.cyl(11.82, 0.85, 3.3, 0.02, 0.02, 0.16, '#c9d0d0'); b.box(11.75, 1.0, 3.3, 0.16, 0.025, 0.03, '#c9d0d0');
   b.box(11.87, 1.05, 4.1, 0.05, 1.05, 1.6, brass);
-  g.box(11.84, 1.1, 4.1, 0.02, 0.95, 1.5, '#8fb3b8');
+  b.box(11.84, 1.1, 4.1, 0.02, 0.95, 1.5, '#dfe9ea', { m: 'mirror' });
   for (const z of [4.6, 4.72, 4.85]) b.cyl(11.7, 0.85, z, 0.03, 0.035, 0.14, ['#d9705a', '#e0b653', '#7fa9c9'][Math.round((z - 4.6) * 8) % 3], { seg: 8 });
   w.add(11.3, 2.7, 11.9, 5, 0.88);
   plant(11.55, 5.95, 0.9); b.box(10.6, 1.0, 6.36, 0.7, 0.4, 0.05, '#e6dcc2'); b.cyl(10.6, 1.42, 6.34, 0.015, 0.015, 0.8, brass, { rz: Math.PI / 2 });
@@ -94,7 +112,7 @@ export function furnish(b: Builder, g: Builder, w: CollisionWorld) {
   cupboard(19.2, 2, 19.9, 3.8, 2.2, '#5a3422', '#6d4229', '-x');
   b.box(12.37, 0, 4.4, 0.5, 0.95, 1.6, wood); for (let i = 0; i < 3; i++) for (const z of [4.02, 4.78]) { b.box(12.63, 0.1 + i * 0.28, z, 0.02, 0.24, 0.7, '#865634'); b.sph(12.66, 0.22 + i * 0.28, z, 0.025, brass, { seg: 6 }); }
   w.add(12.1, 3.6, 12.64, 5.2, 0.95); b.box(12.3, 0.95, 4.1, 0.2, 0.16, 0.3, '#a4606a', { r: 0.03 }); picture(12.13, 1.4, 4.4, 0.7, 0.8, '#59708a', 'z');
-  b.box(18.3, 0.7, 6.12, 1.5, 0.05, 0.5, wood); legs(17.55, 5.87, 19.05, 6.37, 0.7, wood); b.torus(18.3, 1.25, 6.34, 0.3, 0.03, brass); g.cyl(18.3, 1.23, 6.34, 0.29, 0.29, 0.02, '#7f9aa3', { rx: Math.PI / 2, seg: 20 });
+  b.box(18.3, 0.7, 6.12, 1.5, 0.05, 0.5, wood); legs(17.55, 5.87, 19.05, 6.37, 0.7, wood); b.torus(18.3, 1.25, 6.34, 0.3, 0.03, brass); b.cyl(18.3, 1.23, 6.33, 0.29, 0.29, 0.02, '#dfe9ea', { rx: Math.PI / 2, seg: 40, m: 'mirror' });
   w.add(17.55, 5.85, 19.05, 6.4, 0.75); b.cyl(18.7, 0.75, 6.1, 0.03, 0.05, 0.14, '#d9705a'); b.cyl(17.9, 0.75, 6.1, 0.04, 0.04, 0.1, '#e0b653');
   plant(19.6, 0.5, 1.1);
 
@@ -145,4 +163,7 @@ export function furnish(b: Builder, g: Builder, w: CollisionWorld) {
   // The one fish he ever caught.
   b.box(19.86, 1.55, 10.6, 0.05, 0.45, 0.95, wood); b.sph(19.78, 1.78, 10.6, 0.13, '#6d8f8a', { sz: 2.2, sx: 0.5 }); b.box(19.78, 1.68, 10.25, 0.03, 0.22, 0.16, '#58766f', { rx: 0.6 });
   b.box(15.5, 0, 13.9, 0.5, 0.4, 0.4, '#8b7347'); b.box(15.5, 0.4, 13.95, 0.4, 0.05, 0.3, '#e4d6b0', { ry: 0.2 }); w.add(15.25, 13.7, 15.75, 14.1, 0.42);
+  return { cupboards, pictures };
 }
+
+function blade(p: number[], i: number[]) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(i); const f = g.toNonIndexed(); f.computeVertexNormals(); return f; }

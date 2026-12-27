@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../config';
+import { rag } from '../chores/choreProps';
+import { surface } from '../world/materials';
 
 const N = 70, COLORS = ['#d9705a', '#7fa9c9', '#e0b653', '#e4d6b0', '#8f6a9a', '#6f9a92', '#c4473a'];
 
@@ -17,7 +19,7 @@ export class CaughtScene {
   private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler();
 
   constructor() {
-    this.pile = new THREE.InstancedMesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshLambertMaterial(), N);
+    this.pile = new THREE.InstancedMesh(rag(3, 0.21).scale(1, 1.5, 1), surface({ kind: 'fabric' }), N);
     this.pile.castShadow = this.pile.receiveShadow = true; this.pile.frustumCulled = false;
     for (let i = 0; i < N; i++) {
       const a = i * 2.4, r = Math.sqrt(i / N) * 0.72;
@@ -26,7 +28,7 @@ export class CaughtScene {
     }
     const shape = new THREE.Shape(); for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2, r = i % 2 ? 0.035 : 0.085; shape.lineTo(Math.sin(a) * r, Math.cos(a) * r); }
     const g = new THREE.ExtrudeGeometry(shape, { depth: 0.02, bevelEnabled: false });
-    for (let i = 0; i < 5; i++) { const s = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xffd23f })); this.stars.push(s); this.group.add(s); }
+    for (let i = 0; i < 5; i++) { const s = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffd23f).multiplyScalar(2.2) })); this.stars.push(s); this.group.add(s); }
     this.group.add(this.pile); this.group.visible = false;
   }
   start(x: number, z: number) { this.t = 0; this.group.position.set(x, 0, z); this.group.visible = true; this.update(0); }

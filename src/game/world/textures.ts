@@ -14,8 +14,20 @@ const tex = (c: HTMLCanvasElement) => {
   return t;
 };
 
+export interface Skin { map: THREE.Texture; normalMap: THREE.Texture }
+/** Turns the brightness of a painted texture into relief: dark grout and gaps sink, light tiles stand proud. */
+function relief(c: HTMLCanvasElement, strength: number): THREE.Texture {
+  const w = Math.max(2, c.width >> 1), h = Math.max(2, c.height >> 1), [o, g] = canvas(w, h); g.drawImage(c, 0, 0, w, h);
+  const im = g.getImageData(0, 0, w, h), d = im.data, L = new Float32Array(w * h); for (let i = 0; i < L.length; i++) L[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.6 + d[i * 4 + 2] * 0.1) / 255;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, r = y * w + ((x + 1) % w), u = ((y + 1) % h) * w + x, dx = (L[i] - L[r]) * strength, dy = (L[u] - L[i]) * strength, k = 127.5 / Math.hypot(dx, dy, 1);
+    d[i * 4] = 127.5 + dx * k; d[i * 4 + 1] = 127.5 + dy * k; d[i * 4 + 2] = 127.5 + k; d[i * 4 + 3] = 255;
+  }
+  g.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(o); t.anisotropy = 8; return t;
+}
+
 /** Floor covering for a whole room, with grime and contact shadows under the furniture painted in. */
-export function floorTexture(room: Room, solids: Box[]): THREE.Texture {
+export function floorTexture(room: Room, solids: Box[]): Skin {
   const s = 110, W = Math.round((room.x1 - room.x0) * s), H = Math.round((room.z1 - room.z0) * s);
   const [c, g] = canvas(W, H);
   const [a, b] = room.floorColors;
@@ -59,24 +71,26 @@ export function floorTexture(room: Room, solids: Box[]): THREE.Texture {
     gr.addColorStop(0, 'rgba(25,14,8,.12)'); gr.addColorStop(1, 'rgba(25,14,8,0)');
     g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
   }
+  const normalMap = relief(c, room.floor === 'carpet' ? 3 : room.floor === 'checker' || room.floor === 'tile' || room.floor === 'slate' ? 1.1 : 1.8);
   // Contact shadows: draw off-canvas and keep only the blurred shadow.
   g.save();
-  g.shadowColor = 'rgba(8,3,10,.75)'; g.shadowBlur = 34; g.shadowOffsetX = 10000;
+  g.shadowColor = 'rgba(8,3,10,.55)'; g.shadowBlur = 30; g.shadowOffsetX = 10000;
   for (const o of solids) {
     if (o.y0 > 0.5 || o.door) continue;
     g.fillRect((o.x0 - room.x0) * s - 10000, (o.z0 - room.z0) * s, (o.x1 - o.x0) * s, (o.z1 - o.z0) * s);
   }
   g.restore();
-  return tex(c);
+  return { map: tex(c), normalMap };
 }
 
 /** One 2.8 m square of wall: paper, wainscot, skirting and baked corner shading. */
-export function wallTexture(room: Room): THREE.Texture {
-  const N = 512, [c, g] = canvas(N, N);
-  const [a, b, trim] = room.wallColors, y = (m: number) => N - (m / WALL_H) * N;
-  g.fillStyle = a; g.fillRect(0, 0, N, N);
+export function wallTexture(room: Room): Skin {
+  const N = 1024, [c, g] = canvas(N, N);
+  const [a, b, trim] = room.wallColors, M = 512, y = (m: number) => M - (m / WALL_H) * M;
+  g.scale(2, 2);
+  g.fillStyle = a; g.fillRect(0, 0, M, M);
   g.fillStyle = b;
-  if (room.wall === 'stripes') for (let i = 0; i < 8; i++) { g.fillRect(i * 64, 0, 30, N); g.fillRect(i * 64 + 40, 0, 3, N); }
+  if (room.wall === 'stripes') for (let i = 0; i < 8; i++) { g.fillRect(i * 64, 0, 30, M); g.fillRect(i * 64 + 40, 0, 3, M); }
   if (room.wall === 'dots') for (let j = 0; j < 12; j++) for (let i = 0; i < 8; i++) {
     const px = i * 64 + (j % 2) * 32 + 16, py = j * 44 + 18;
     for (let k = 0; k < 5; k++) { g.beginPath(); g.arc(px + Math.cos(k * 1.257) * 7, py + Math.sin(k * 1.257) * 7, 5, 0, 7); g.fill(); }
@@ -86,26 +100,27 @@ export function wallTexture(room: Room): THREE.Texture {
     const px = i * 64 + (j % 2) * 32, py = j * 64; g.beginPath(); g.moveTo(px, py); g.lineTo(px + 24, py + 32); g.lineTo(px, py + 64); g.lineTo(px - 24, py + 32); g.fill();
   }
   if (room.wall === 'tiles') {
-    g.fillStyle = trim; g.fillRect(0, y(1.45), N, N);
+    g.fillStyle = trim; g.fillRect(0, y(1.45), M, M);
     g.strokeStyle = 'rgba(40,40,30,.28)'; g.lineWidth = 2;
     for (let j = 0; y(j * 0.175) > y(1.45); j++) for (let i = -1; i < 9; i++) g.strokeRect(i * 64 + (j % 2) * 32, y(j * 0.175), 64, 32);
-    g.fillStyle = b; g.fillRect(0, y(1.48), N, 10);
+    g.fillStyle = b; g.fillRect(0, y(1.48), M, 10);
   }
   if (room.wall === 'panel' || room.wall === 'stripes' || room.wall === 'diamonds') {
-    g.fillStyle = trim; g.fillRect(0, y(0.95), N, N);
+    g.fillStyle = trim; g.fillRect(0, y(0.95), M, M);
     for (let i = 0; i < 4; i++) {
       g.strokeStyle = 'rgba(0,0,0,.4)'; g.lineWidth = 4; g.strokeRect(i * 128 + 16, y(0.8), 96, 92);
       g.strokeStyle = 'rgba(255,240,210,.13)'; g.lineWidth = 2; g.strokeRect(i * 128 + 20, y(0.8) + 4, 96, 92);
     }
-    g.fillStyle = 'rgba(255,235,200,.18)'; g.fillRect(0, y(0.99), N, 7);
+    g.fillStyle = 'rgba(255,235,200,.18)'; g.fillRect(0, y(0.99), M, 7);
   }
-  g.fillStyle = 'rgba(25,14,10,.6)'; g.fillRect(0, y(0.12), N, N);
-  for (let i = 0; i < 6; i++) { g.fillStyle = `rgba(40,20,10,${rnd() * 0.07})`; g.fillRect(rnd() * N, rnd() * 160, 5 + rnd() * 22, 90 + rnd() * 220); }
-  const sh = g.createLinearGradient(0, 0, 0, N);
-  sh.addColorStop(0, 'rgba(12,5,18,.72)'); sh.addColorStop(0.24, 'rgba(12,5,18,.12)'); sh.addColorStop(0.72, 'rgba(12,5,18,.02)'); sh.addColorStop(1, 'rgba(12,5,18,.6)');
-  g.fillStyle = sh; g.fillRect(0, 0, N, N);
-  const t = tex(c); t.wrapS = THREE.RepeatWrapping;
-  return t;
+  g.fillStyle = 'rgba(25,14,10,.6)'; g.fillRect(0, y(0.12), M, M);
+  for (let i = 0; i < 6; i++) { g.fillStyle = `rgba(40,20,10,${rnd() * 0.03})`; g.fillRect(rnd() * M, rnd() * 160, 5 + rnd() * 22, 90 + rnd() * 220); }
+  const normalMap = relief(c, room.wall === 'dots' || room.wall === 'stripes' ? 1.2 : 2); normalMap.wrapS = THREE.RepeatWrapping;
+  const sh = g.createLinearGradient(0, 0, 0, M);
+  sh.addColorStop(0, 'rgba(12,5,18,.42)'); sh.addColorStop(0.2, 'rgba(12,5,18,.06)'); sh.addColorStop(0.8, 'rgba(12,5,18,0)'); sh.addColorStop(1, 'rgba(12,5,18,.4)');
+  g.fillStyle = sh; g.fillRect(0, 0, M, M);
+  const map = tex(c); map.wrapS = THREE.RepeatWrapping;
+  return { map, normalMap };
 }
 
 export function blobTexture(kind: 'dirt' | 'spill' | 'puddle' | 'grime' | 'squeak'): THREE.Texture {
@@ -138,8 +153,8 @@ export function blobTexture(kind: 'dirt' | 'spill' | 'puddle' | 'grime' | 'squea
   return tex(c);
 }
 
-export function decal(kind: Parameters<typeof blobTexture>[0], size: number): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshLambertMaterial> {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshLambertMaterial({ map: blobTexture(kind), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+export function decal(kind: Parameters<typeof blobTexture>[0], size: number): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ roughness: kind === 'puddle' || kind === 'spill' ? 0.12 : 0.9, map: blobTexture(kind), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
   m.receiveShadow = true;
   return m;
 }

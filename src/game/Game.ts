@@ -11,10 +11,11 @@ import { CaughtScene } from './cinematics/CaughtScene';
 import { angleDiff, clamp, damp, DAYS, dampAngle, dist2D, FINAL_STRETCH, PLAYER, type DayConfig } from './config';
 import { Input } from './player/Input';
 import { PlayerController } from './player/PlayerController';
-import { AOPass } from './world/AOPass';
+import { Particles, type FxKind } from './fx/Particles';
+import { PostFX } from './world/PostFX';
 import type { Door } from './world/Door';
 import { House } from './world/House';
-import { CHORES, FRONT_DOOR, HIDE_SPOTS, PLAYER_START, RECLINER, roomAt, SQUEAKS } from './world/layout';
+import { CHORES, FRONT_DOOR, HIDE_SPOTS, PLAYER_START, RECLINER, roomAt, SQUEAKS, type HideSpot } from './world/layout';
 
 const BARKS: Record<Parameters<AIEvents['bark']>[0], string[]> = {
   wake: ['Hrmph... wha? Where are my slippers?', 'Is it lunch yet? It feels like lunch.', 'Commercial break. Time for an inspection.'],
@@ -43,8 +44,8 @@ export class Game {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private cam = new THREE.PerspectiveCamera(66, 1, 0.05, 60);
-  private ao: AOPass | null = null;
-  private candle = new THREE.PointLight(0xffb060, 0, 4.5, 1.6);
+  readonly fx = new Particles();
+  private post: PostFX | null = null; private resScale = 1; private slow = 0; private frames = 0; private fxT = 0; private v = new THREE.Vector3(); private headH = new THREE.Vector3(); private headD = new THREE.Vector3();
   private raf = 0; private last = 0; private t = 0;
   private cfg: DayConfig = DAYS[0];
   timeLeft = 0; private elapsed = 0;
@@ -54,11 +55,11 @@ export class Game {
   private shotYaw = 0; private ro: ResizeObserver; private lastTick = 0;
 
   constructor(private host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.12;
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.2;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     host.appendChild(this.renderer.domElement);
-    this.scene.background = new THREE.Color(0x120c18); this.scene.fog = new THREE.Fog(0x1a1122, 9, 24);
+    this.scene.background = this.house.skies[0]; this.scene.fog = new THREE.Fog(0x2a1822, 10, 34);
     this.player = new PlayerController(this.house.world);
     this.camera = new CameraController(this.cam, this.house.world);
     this.input = new Input(this.renderer.domElement);
@@ -69,50 +70,96 @@ export class Game {
       undoneIn: (r) => (this.elapsed > this.cfg.time * 0.22 ? this.chores.undoneIn(r) : null),
       inspecting: (on) => patch({ inspecting: on }),
     });
-    this.scene.add(this.house.group, this.chores.group, this.player.model.rig.root, this.harold.rig.root, this.caughtScene.group, this.candle);
+    // Room reflections only live on the graphics card, so take them again after a driver reset.
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => { if (!this.gone && this.raf) this.photograph(); });
+    this.scene.add(this.house.group, this.chores.group, this.player.model.rig.root, this.harold.rig.root, this.caughtScene.group, this.fx.points);
+    this.player.model.fx = this.harold.fx = this.fx;
+    this.house.onThunder = () => { if (this.audio.playing) this.audio.thunder(); };
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(host);
     this.applySettings(useGame.getState().settings);
     this.load(1);
     patch({ phase: 'menu' });
+  }
+  private gone = false;
+  /** Everything slow happens here, behind the loading screen. */
+  async start() {
+    await this.prepare(); if (this.gone) return;
     const loop = (now: number) => {
       this.raf = requestAnimationFrame(loop);
       let dt = Math.min(0.15, (now - this.last) / 1000 || 0); this.last = now;
       while (dt > 0) { const s = Math.min(dt, 0.05); this.step(s); dt -= s; }
+      this.pace(now);
       this.render();
     };
     this.raf = requestAnimationFrame(loop);
   }
+  /** Lights the house once, photographs each room for reflections, then compiles everything. */
+  private async prepare() {
+    this.house.blankReflections(this.renderer, this.scene); this.house.update(0.001, 0);
+    // Compiling against an off-screen target yields the same shaders the post chain and the room photographs use.
+    const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });
+    this.renderer.setRenderTarget(rt); const compiled = this.renderer.compileAsync(this.scene, this.cam); this.renderer.setRenderTarget(null);
+    await compiled; rt.dispose(); if (this.gone) return;
+    this.photograph();
+  }
+  private photograph() {
+    const hide = [this.player.model.rig.model, this.harold.rig.model, this.chores.group, this.fx.points]; hide.forEach((o) => (o.visible = false));
+    this.house.bakeReflections(this.renderer, this.scene); hide.forEach((o) => (o.visible = true));
+    this.scene.environment = this.house.env.kitchen;
+  }
+  /** Lowers the render resolution when the computer cannot keep up, and raises it again when there is room. */
+  private pace(now: number) {
+    const gap = now - this.lastFrame; this.lastFrame = now;
+    if (gap > 250) { this.frames = 0; return; } // hidden tab or a one-off stall, not a slow machine
+    if (this.frames++ === 0) this.windowStart = now;
+    if (this.frames < 46) return;
+    const ms = (now - this.windowStart) / 45, set = (k: number) => { this.resScale = k; this.setPixels(); }; this.frames = 0;
+    if (this.before) { // did the last drop help? If not (a 30 fps cap, a busy processor) take it back and leave it alone
+      if (ms > this.before * 0.93) { this.fixed = true; set(Math.min(1, this.resScale + 0.1)); }
+      this.before = 0; return;
+    }
+    if (this.fixed) return;
+    this.slow = ms > 26 ? this.slow + 1 : 0; this.fast = ms < 17.5 ? this.fast + 1 : 0;
+    if (this.slow >= 2 && this.resScale > 0.6) { this.slow = 0; if (this.raised) this.fixed = true; this.before = this.fixed ? 0 : ms; set(Math.max(0.6, this.resScale - 0.1)); }
+    else if (this.fast >= 12 && this.resScale < 1) { this.fast = 0; this.raised = true; set(Math.min(1, this.resScale + 0.1)); }
+  }
+  private lastFrame = 0; private windowStart = 0; private before = 0; private fast = 0; private raised = false; private fixed = false;
+  private setPixels() { const q = useGame.getState().settings.quality; this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, { low: 0.8, medium: 1.25, high: 1.75 }[q]) * this.resScale); this.resize(); }
 
   // ------------------------------------------------------------- setup
   applySettings(s: Settings) {
     this.audio.volumes(s);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, { low: 0.8, medium: 1.5, high: 2 }[s.quality]));
     const shadows = s.quality !== 'low';
     if (this.renderer.shadowMap.enabled !== shadows) {
       this.renderer.shadowMap.enabled = shadows;
       this.scene.traverse((o) => { if (o instanceof THREE.Mesh) for (const m of [o.material].flat()) m.needsUpdate = true; });
     }
-    if (s.quality === 'high') this.ao ??= new AOPass();
-    else { this.ao?.dispose(); this.ao = null; }
-    this.resize();
+    if (s.quality !== this.quality) { this.quality = s.quality; this.resScale = 1; this.before = this.slow = this.fast = this.frames = 0; this.raised = this.fixed = false; this.house.shadows = shadows; this.post?.dispose(); this.post = new PostFX(s.quality); this.setPixels(); }
   }
+  private quality: Settings['quality'] | '' = '';
   private resize() {
     const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
-    this.renderer.setSize(w, h); const r = this.renderer.getPixelRatio(); this.ao?.setSize(w * r, h * r);
-    this.cam.aspect = w / h; this.cam.updateProjectionMatrix();
+    this.renderer.setSize(w, h); const r = this.renderer.getPixelRatio(); this.post?.setSize(w * r, h * r);
+    this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.pxH = h * r;
   }
-  render() { if (this.ao) this.ao.render(this.renderer, this.scene, this.cam); else this.renderer.render(this.scene, this.cam); }
-  dispose() { cancelAnimationFrame(this.raf); this.ro.disconnect(); this.input.dispose(); this.audio.work(null); this.audio.machine(false); this.audio.close(); this.ao?.dispose();
-    this.scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) { o.geometry.dispose(); for (const m of [o.material].flat()) { m.map?.dispose(); m.dispose(); } } });
+  private pxH = 1;
+  render() {
+    const h = this.house, c = this.cam.position; h.scheduleShadows();
+    const env = h.env[roomAt(c.x, c.z).id]; if (env && this.scene.environment !== env) this.scene.environment = env;
+    this.scene.environmentIntensity = h.reflect; this.scene.backgroundIntensity = h.skyLight; this.fx.light = 0.15 + 0.85 * h.power; this.fx.scale(this.pxH * this.cam.projectionMatrix.elements[5] * 0.5);
+    if (this.post) { this.post.dread = this.danger; this.post.render(this.renderer, this.scene, this.cam, this.t); } else this.renderer.render(this.scene, this.cam);
+  }
+  dispose() { this.gone = true; cancelAnimationFrame(this.raf); this.ro.disconnect(); this.input.dispose(); this.audio.work(null); this.audio.machine(false); this.audio.close(); this.post?.dispose(); this.house.disposeExtras(); this.player.model.dispose(); this.harold.dispose();
+    this.scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Sprite || o instanceof THREE.Points) { o.geometry.dispose(); for (const m of [o.material].flat()) { m.map?.dispose(); m.normalMap?.dispose(); m.dispose(); } } });
     this.renderer.dispose(); this.renderer.domElement.remove(); }
 
   // ------------------------------------------------------------- day flow
   private load(day: number) {
     const cfg = (this.cfg = DAYS[day - 1]);
-    this.house.reset(cfg.squeaky); this.chores.setDay(cfg.chores);
-    this.player.reset(PLAYER_START.x, PLAYER_START.z, PLAYER_START.yaw); this.camera.snap(this.player); this.camera.shake = 0;
+    this.house.reset(cfg.squeaky, cfg.blackoutAt !== null); this.scene.background = this.house.skies[cfg.blackoutAt !== null ? 1 : 0]; this.fx.clear(); this.chores.setDay(cfg.chores);
+    this.player.model.rig.stopShot(); this.player.reset(PLAYER_START.x, PLAYER_START.z, PLAYER_START.yaw); this.camera.snap(this.player); this.camera.shake = 0;
     this.ai.reset(cfg.husband); this.caughtScene.stop(); this.input.clear();
-    this.harold.anger = 0; this.harold.setTorch(false); this.harold.flashlight.visible = cfg.blackoutAt !== null || cfg.flickers;
+    this.harold.anger = 0; this.harold.setTorch(false);
     this.timeLeft = cfg.time; this.elapsed = 0; this.dayScore = 0; this.paid.clear();
     Object.assign(this, { barkT: 0, toastT: 0, noiseT: 0, outage: 0, nextFlicker: 22, washerT: 0, muddied: false, finale: false, onPlank: -1, haroldPlank: -1, danger: 0, blackedOut: false, lastTick: 0 });
     this.audio.work(null); this.audio.machine(false); this.audio.chasing = false; this.audio.intensity = 0; this.audio.playing = false;
@@ -137,7 +184,7 @@ export class Game {
     if (useGame.getState().phase !== 'playing') return;
     const h = this.player.hidden;
     if (h) { [this.player.x, this.player.z] = h.stand; this.house.world.resolve(this.player, PLAYER.radius); this.player.hidden = null; }
-    this.stopPlay(); this.audio.caught();
+    this.stopPlay(); this.audio.caught(); this.player.model.rig.stopShot();
     const p = this.player;
     // Give the laundry room to land.
     let dx = this.ai.x - p.x, dz = this.ai.z - p.z; const d = Math.hypot(dx, dz);
@@ -165,7 +212,7 @@ export class Game {
   private pan() { const dx = this.ai.x - this.player.x, dz = this.ai.z - this.player.z, d = Math.hypot(dx, dz) || 1, y = this.camera.yaw; return ((-Math.cos(y) * dx + Math.sin(y) * dz) / d) * Math.min(1, d / 2) * 0.8; }
   private haroldVol(range = 12) { return clamp(1 - dist2D(this.ai.x, this.ai.z, this.player.x, this.player.z) / range, 0, 1) ** 1.4; }
   private bark(k: keyof typeof BARKS) {
-    const l = BARKS[k]; patch({ bark: l[Math.floor(Math.random() * l.length)] }); this.barkT = 2.8;
+    const l = BARKS[k]; patch({ bark: l[Math.floor(Math.random() * l.length)] }); this.barkT = 2.8; this.harold.talk = 1.7;
     if (k === 'chase') this.audio.spotted();
     this.audio.mumble(k === 'chase' || k === 'chore', Math.max(0.25, this.haroldVol(16)), this.pan());
   }
@@ -185,7 +232,7 @@ export class Game {
       case 'gameover': this.playCaught(dt); break;
       case 'dayComplete': case 'victory': {
         const p = this.player; this.shotYaw += dt * 0.12;
-        p.yaw = dampAngle(p.yaw, this.shotYaw + Math.PI, 5, dt); p.animate(dt, this.t, 'cheer', 1, 0); this.animateHarold(dt, 'idle');
+        p.yaw = dampAngle(p.yaw, this.shotYaw + Math.PI, 5, dt); p.animate(dt, this.t, 'cheer', 1, 0); this.animateHarold(dt, 'idle'); if (Math.random() < dt * 5) this.fx.emit('spark', p.x + Math.random() - 0.5, 1.5 + Math.random() * 0.6, p.z + Math.random() - 0.5, 3, 0.1, 0.6);
         this.camera.cinematic(dt, this.t, new THREE.Vector3(p.x, 0.95, p.z), this.shotYaw, 2.6, 1.6); break;
       }
       default: { // menu + intro: the house lives on behind the UI
@@ -194,8 +241,8 @@ export class Game {
         this.audio.intensity = 0.12;
       }
     }
-    this.house.update(dt, this.t);
-    this.candle.intensity = (1 - this.house.power) * 5; this.candle.position.set(this.player.x, 1.5, this.player.z);
+    this.house.dusk = damp(this.house.dusk, s.phase === 'playing' ? clamp(1 - this.timeLeft / this.cfg.time, 0, 1) : this.house.dusk, 1, dt);
+    this.house.update(dt, this.t, [s.phase === 'menu' ? this.player.model.rig.root.position : this.player, this.ai], this.cam.getWorldDirection(this.v).multiplyScalar(1.6).add(this.cam.position)); this.fx.update(dt);
     this.audio.update(dt, this.danger);
     this.input.endFrame();
   }
@@ -217,7 +264,7 @@ export class Game {
       this.audio.work(chores.active.sound, rushing);
     } else this.audio.work(null);
     if (done) {
-      p.anchor = null; this.audio.chore();
+      p.anchor = null; this.audio.chore(); this.fx.emit('spark', done.marker[0], done.marker[1] - 0.25, done.marker[2], 26, 0.35);
       const points = this.paid.has(done.id) ? 0 : done.points; this.paid.add(done.id); this.award(points);
       if (done.id === 'washer') this.washerT = 14;
       patch({ chores: chores.view() }); this.toast(`${done.label}: done.${points ? ` +${points}` : ''}`);
@@ -236,8 +283,13 @@ export class Game {
     this.camera.shake = set.shake ? Math.max(0, this.danger - 0.35) * 1.6 : 0;
 
     const action = chores.active ? chores.active.anim : null;
+    p.model.look = d < 9 && !p.hidden && (ai.state === 'chase' || this.danger > 0.2) ? this.harold.rig.bone('head').getWorldPosition(this.headH) : null;
+    this.harold.look = ai.sees ? p.model.rig.bone('head').getWorldPosition(this.headD) : null;
     if (p.animate(dt, this.t, action, rushing ? 1.7 : 1, this.danger)) this.footstep();
+    if (p.trod) ai.hear(p.x, p.z, PLAYER.noise[p.running ? 'run' : p.crouching ? 'crouch' : 'walk']);
     this.animateHarold(dt, ai.anim);
+    const spot = ai.checking; if (spot && p.hidden !== spot) house.cupboards[spot.id]?.hold(0.25);
+    if (action) this.workFx(dt, action, rushing);
     this.camera.follow(dt, this.t, p);
 
     if (this.barkT > 0 && (this.barkT -= dt) <= 0) patch({ bark: '' });
@@ -302,7 +354,17 @@ export class Game {
   private footstep() {
     const p = this.player, k = p.running ? 'run' : p.crouching ? 'crouch' : 'walk', f = roomAt(p.x, p.z).floor;
     this.audio.step(k, f === 'checker' || f === 'tile' || f === 'slate');
-    this.ai.hear(p.x, p.z, PLAYER.noise[k]);
+    if (k === 'run') this.fx.emit('puff', p.x, 0.04, p.z, 3, 0.06, 0.6);
+  }
+  /** Suds, dust, steam: whatever the current job throws up. */
+  private workFx(dt: number, a: DottieAnim, rushing: boolean) {
+    if ((this.fxT -= dt * (rushing ? 1.8 : 1)) > 0) return; this.fxT = 0.09;
+    const v = this.player.model.toolTip(this.v), f = (k: FxKind, n: number, dy = 0, r = 0.08, pow = 1) => this.fx.emit(k, v.x, v.y + dy, v.z, n, r, pow);
+    if (a === 'wash') { f('bubble', 1, 0.02, 0.16); if (Math.random() < 0.6) f('drop', 2, 0, 0.1); }
+    else if (a === 'scrub') { f('bubble', 1, 0, 0.12, 0.6); } else if (a === 'wipe') { if (Math.random() < 0.35) f('drop', 1, 0, 0.1, 0.4); }
+    else if (a === 'mop') f('drop', 2, 0.02, 0.12, 0.8); else if (a === 'sweep') f('dust', 1, 0.03, 0.16); else if (a === 'vacuum') f('dust', 1, 0.03, 0.2, 0.5);
+    else if (a === 'dust') { f('dust', 1, 0, 0.12, 0.6); f('lint', 1, 0, 0.1, 0.5); } else if (a === 'iron') f('steam', 1, -0.03, 0.1);
+    else if (a === 'cook') this.fx.emit('steam', 4.3, 1.16, 0.45, 1, 0.13); else if ((a === 'fold' || a === 'tidy') && Math.random() < 0.4) f('lint', 1);
   }
 
   /** Finds the best thing to press E on, shows its prompt and performs it. */
@@ -318,7 +380,7 @@ export class Game {
     }
     if (p.hidden) {
       patch({ prompt: 'Press E to climb out', hint: 'Hold Space to hold your breath' });
-      if (e) { const h = p.hidden; p.hidden = null; [p.x, p.z] = h.stand; p.yaw = h.yaw; house.world.resolve(p, PLAYER.radius); this.audio.hide(); ai.hear(p.x, p.z, 1.5); }
+      if (e) { const h = p.hidden; this.ruffle(h); p.hidden = null; [p.x, p.z] = h.stand; p.yaw = h.yaw; house.world.resolve(p, PLAYER.radius); this.audio.hide(); ai.hear(p.x, p.z, 1.5); }
       return;
     }
     let best: { score: number; text: string; run: () => void } | null = null;
@@ -331,10 +393,10 @@ export class Game {
     const chased = ai.state === 'chase';
     const open = ([x, z]: [number, number]) => house.world.clear(p.x, 0.35, p.z, x, 0.35, z);
     for (const id of chores.pending) { const c = CHORES[id]; if (open(c.stand)) consider(c.stand[0], c.stand[1], 1.25, chased ? 0.6 : -0.1, `Press E to ${chores.progressOf(id) > 0 ? 'keep going: ' : ''}${c.prompt}`, () => { chores.begin(id); p.anchor = { x: c.stand[0], z: c.stand[1], yaw: c.yaw }; p.crouching = false; this.workT = 0; this.moveHeld = p.wantsMove(input); this.noiseT = 0.3; }, c.marker[0], c.marker[2]); }
-    for (const h of HIDE_SPOTS) if (open(h.stand)) consider(h.stand[0], h.stand[1], 1.05, 0.05, `Press E to hide ${h.view === 'under' ? 'under' : h.view === 'curtain' ? 'behind' : 'in'} ${h.name}`, () => { p.hidden = h; p.crouching = false; [p.x, p.z] = h.stand; p.yaw = h.yaw; this.audio.hide(); ai.playerHid(h); }, h.cam[0], h.cam[2]);
+    for (const h of HIDE_SPOTS) if (open(h.stand)) consider(h.stand[0], h.stand[1], 1.05, 0.05, `Press E to hide ${h.view === 'under' ? 'under' : h.view === 'curtain' ? 'behind' : 'in'} ${h.name}`, () => { p.hidden = h; p.crouching = false; [p.x, p.z] = h.stand; p.yaw = h.yaw + Math.PI; p.model.act('climb'); this.ruffle(h); this.audio.hide(); ai.playerHid(h); }, h.cam[0], h.cam[2]);
     for (const q of house.doors) {
       const blocked = q.open && (dist2D(q.x, q.z, p.x, p.z) < 0.5 || dist2D(q.x, q.z, ai.x, ai.z) < 0.75);
-      if (!blocked) consider(q.x, q.z, 1.3, q.open ? 0.45 : 0.1, `Press E to ${q.open ? 'close' : 'open'} the door`, () => { q.set(!q.open); this.audio.door(q.open, p.crouching ? 0.35 : 1); ai.hear(q.x, q.z, p.crouching ? 1.5 : 4.5); });
+      if (!blocked) consider(q.x, q.z, 1.3, q.open ? 0.45 : 0.1, `Press E to ${q.open ? 'close' : 'open'} the door`, () => { q.set(!q.open); if (p.speed < 1.5) p.model.act('reach'); this.audio.door(q.open, p.crouching ? 0.35 : 1); ai.hear(q.x, q.z, p.crouching ? 1.5 : 4.5); });
     }
     if (dist2D(FRONT_DOOR.x, FRONT_DOOR.z, p.x, p.z) < 1.3) {
       if (this.finale && this.cfg.escape) consider(FRONT_DOOR.x, FRONT_DOOR.z, 1.3, -1, 'Press E to walk out and never come back', () => this.finishDay(), 0, 7.5);
@@ -343,12 +405,14 @@ export class Game {
     patch({ prompt: b?.text ?? '', hint: '' });
     if (e && b) b.run();
   }
+  /** Doors fly open and a little dust comes out. */
+  private ruffle(h: HideSpot) { this.house.cupboards[h.id]?.hold(0.45); this.fx.emit('dust', (h.stand[0] + h.cam[0]) / 2, 0.5, (h.stand[1] + h.cam[2]) / 2, 9, 0.4, 0.8); }
   private workT = 0; private moveHeld = false;
 
   private animateHarold(dt: number, anim: HaroldAnim) {
     const h = this.harold, a = this.ai, st = useGame.getState().phase;
     const sitting = anim === 'sit' && a.seated > 0.5;
-    h.anim = anim === 'sit' && !sitting ? 'idle' : anim; h.speed = a.speed;
+    h.anim = anim === 'sit' && !sitting ? 'idle' : anim; h.speed = a.speed; h.puffing = st === 'playing' && a.wheezing;
     const rage = st === 'caught' ? 1 : a.state === 'chase' ? 1 : a.state === 'suspicious' ? 0.55 : a.suspicion / 170;
     h.anger = damp(h.anger, rage, 3, dt);
     h.setMark(st !== 'playing' ? '' : a.state === 'chase' ? '!' : a.state === 'investigate' || a.state === 'suspicious' ? '?' : sitting ? 'z' : '');
@@ -373,5 +437,5 @@ export class Game {
     if (!over && c.t > CaughtScene.LENGTH) patch({ phase: 'gameover' });
   }
   /** Read-only snapshot for the automated playtest. */
-  debug() { return { recliner: RECLINER, chores: CHORES, spots: HIDE_SPOTS, days: DAYS, draws: this.renderer.info.render.calls, tris: this.renderer.info.render.triangles }; }
+  debug() { return { recliner: RECLINER, chores: CHORES, spots: HIDE_SPOTS, days: DAYS, ...(this.post?.stats ?? { draws: this.renderer.info.render.calls, tris: this.renderer.info.render.triangles }) }; }
 }
