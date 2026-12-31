@@ -3,7 +3,7 @@ import { DAYS } from '../game/config';
 import { useGame, type AIState } from '../store/gameStore';
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-const MOOD: Record<AIState, string> = { idle: 'Dozing', patrol: 'On patrol', investigate: 'Heard something', suspicious: 'Searching', chase: 'After you!', attack: 'Got you' };
+const MOOD: Record<AIState, string> = { idle: 'Passed out', patrol: 'Stumbling', investigate: 'Heard something', suspicious: 'Searching', chase: 'After you!', attack: 'Got you' };
 
 const Checklist = memo(function Checklist() {
   const chores = useGame((s) => s.chores), room = useGame((s) => s.room), day = useGame((s) => s.day), objective = useGame((s) => s.objective);
@@ -56,6 +56,9 @@ const Bark = () => { const b = useGame((s) => s.bark); return b ? <p className="
 const Toast = () => { const t = useGame((s) => s.toast); return t ? <p className="toast" key={t} role="status">{t}</p> : null; };
 const RoomName = () => { const r = useGame((s) => s.room); return <span className="room" key={r}>{r}</span>; };
 
+const Aim = () => { const on = useGame((s) => s.settings.view === 'first' && !s.hidden && s.working < 0); return on ? <i className="aim" /> : null; };
+const View = () => { const v = useGame((s) => s.settings.view); return <span className="view"><kbd>V</kbd> {v === 'first' ? 'Third person' : 'First person'}</span>; };
+
 export const HUD = () => (
-  <div className="hud"><Danger /><Checklist /><Timer /><Suspicion /><div className="low"><RoomName /><Stamina /></div><div className="mid"><Toast /><Bark /><Prompt /></div></div>
+  <div className="hud"><Danger /><Aim /><Checklist /><Timer /><Suspicion /><div className="low"><RoomName /><Stamina /><View /></div><div className="mid"><Toast /><Bark /><Prompt /></div></div>
 );

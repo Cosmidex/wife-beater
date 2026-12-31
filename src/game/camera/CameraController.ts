@@ -6,10 +6,15 @@ import { HOUSE } from '../world/layout';
 
 const PIVOT = 1.42, DIST = 2.7, SHOULDER = 0.42;
 
-/** Third-person orbit camera with wall avoidance, a peeking view for hiding, and free cinematic shots. */
+/** Third-person orbit camera with wall avoidance, a first-person view through her eyes, a peeking view for hiding, and free cinematic shots. */
 export class CameraController {
   yaw = Math.PI; pitch = 0.22;
   shake = 0;
+  /** Look through her eyes instead of over her shoulder. */
+  first = false;
+  /** Off = keep the first-person view level, for people who get motion sick. */
+  sway = true;
+  private wasFirst = false; private rel = new THREE.Vector3(0, 1.45, 0); private eye = new THREE.Vector3(); private glance = 0;
   private bob = 0; private fov = 66;
   private dist = DIST;
   private height = PIVOT;
@@ -21,11 +26,13 @@ export class CameraController {
 
   constructor(readonly cam: THREE.PerspectiveCamera, private world: CollisionWorld) {}
 
-  snap(p: PlayerController) { this.yaw = p.yaw; this.pitch = 0.22; this.dist = DIST; this.height = PIVOT; this.blend = 1; this.wasHidden = false; }
+  snap(p: PlayerController) { this.yaw = p.yaw; this.pitch = 0.22; this.dist = DIST; this.height = PIVOT; this.blend = 1; this.wasHidden = false; this.wasFirst = this.first; this.glance = 0; this.rel.set(Math.sin(p.yaw) * 0.08, 1.45, Math.cos(p.yaw) * 0.08); p.model.rig.headless.value = 0; }
+  /** Turns the first-person view to the job in hand, until the player looks away. */
+  attend() { this.glance = 1.1; }
 
   rotate(dx: number, dy: number, hidden: boolean) {
     if (hidden) { this.peek.yaw = clamp(this.peek.yaw - dx, -1.15, 1.15); this.peek.pitch = clamp(this.peek.pitch + dy, -0.35, 0.35); }
-    else { this.yaw -= dx; this.pitch = clamp(this.pitch + dy, -0.55, 1.05); }
+    else { this.yaw -= dx; this.pitch = clamp(this.pitch + dy, this.first ? -1.25 : -0.55, this.first ? 1.3 : 1.05); if (Math.abs(dx) + Math.abs(dy) > 0.004) this.glance = 0; }
   }
 
   follow(dt: number, t: number, p: PlayerController) {
@@ -34,12 +41,24 @@ export class CameraController {
       this.wasHidden = !!spot; this.blend = 0;
       if (spot) this.peek = { yaw: 0, pitch: 0 }; else this.yaw = p.yaw;
     }
+    if (this.first !== this.wasFirst) { this.wasFirst = this.first; this.blend = spot ? this.blend : 0; this.pitch = clamp(this.pitch, -0.55, 1.05); }
     const want = new THREE.Vector3(), aim = new THREE.Vector3();
     if (spot) {
       const y = spot.yaw + this.peek.yaw, q = this.peek.pitch;
       want.set(...spot.cam);
       aim.set(Math.sin(y) * Math.cos(q), -Math.sin(q), Math.cos(y) * Math.cos(q)).multiplyScalar(4).add(want);
-      p.model.rig.root.visible = this.blend < 0.6;
+      p.model.rig.root.visible = !this.first && this.blend < 0.6;
+    } else if (this.first) {
+      // Follow her head, but let the walk come through softened.
+      const e = p.model.eye(this.eye), k = this.sway ? 16 : 5; this.rel.x = damp(this.rel.x, e.x - p.x, 16, dt); this.rel.z = damp(this.rel.z, e.z - p.z, 16, dt); this.rel.y = damp(this.rel.y, e.y, k, dt);
+      const f = this.world.cast(p.x, this.rel.y, p.z, p.x + this.rel.x, this.rel.y, p.z + this.rel.z, 0.07);
+      want.set(p.x + this.rel.x * f, this.rel.y, p.z + this.rel.z * f);
+      if (p.anchor && this.glance > 0) {
+        this.glance -= dt; const tip = p.model.toolTip(this.eye); this.yaw = dampAngle(this.yaw, p.anchor.yaw, 7, dt);
+        this.pitch = damp(this.pitch, clamp(Math.atan2(want.y - tip.y, Math.hypot(tip.x - want.x, tip.z - want.z)) * 0.8, -0.3, 0.82), 5, dt);
+      }
+      const cp = Math.cos(this.pitch); aim.set(want.x + Math.sin(this.yaw) * cp * 4, want.y - Math.sin(this.pitch) * 4, want.z + Math.cos(this.yaw) * cp * 4);
+      this.dist = DIST; this.height = this.rel.y; p.model.rig.root.visible = true;
     } else {
       // With her back to a wall the camera rises so it looks over her instead of into her hair.
       const cramped = clamp((2.1 - this.dist) / 1.2, 0, 1) * 0.42;
@@ -62,8 +81,10 @@ export class CameraController {
       this.pos.lerp(want, e); this.look.lerp(aim, e);
     } else { this.pos.copy(want); this.look.copy(aim); }
     // Running widens the lens and adds a footfall bounce; hiding closes in.
-    const run = !spot && p.running && p.speed > 2.6 ? 1 : 0; this.bob = damp(this.bob, run, 6, dt); this.zoom(spot ? 60 : 66 + this.bob * 7, 5, dt);
+    const run = !spot && p.running && p.speed > 2.6 ? 1 : 0; this.bob = damp(this.bob, run, 6, dt); this.zoom(spot ? 60 : (this.first ? 72 : 66) + this.bob * 7, 5, dt);
     this.apply(t);
+    p.model.rig.headless.value = this.first && !spot && (this.blend >= 1 || this.pos.distanceTo(p.model.eye(this.eye)) < 0.32) ? 1 : 0;
+    if (this.first) return;
     if (this.bob > 0.01) { this.cam.position.y += Math.abs(Math.sin(t * 7.8)) * 0.028 * this.bob; this.cam.rotateZ(Math.sin(t * 7.8) * 0.004 * this.bob); }
   }
   private zoom(to: number, k: number, dt: number) { this.fov = damp(this.fov, to, k, dt); if (Math.abs(this.cam.fov - this.fov) > 0.02) { this.cam.fov = this.fov; this.cam.updateProjectionMatrix(); } }

@@ -71,6 +71,9 @@ export function floorTexture(room: Room, solids: Box[]): Skin {
     gr.addColorStop(0, 'rgba(25,14,8,.12)'); gr.addColorStop(1, 'rgba(25,14,8,0)');
     g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
   }
+  // Years of wear: trodden-in dirt and rings nobody ever got out.
+  for (let i = 0; i < 9; i++) { const x = rnd() * W, y = rnd() * H, r = 60 + rnd() * 170, gr = g.createRadialGradient(x, y, r * 0.2, x, y, r); gr.addColorStop(0, 'rgba(14,10,8,.34)'); gr.addColorStop(0.7, 'rgba(14,10,8,.16)'); gr.addColorStop(1, 'rgba(14,10,8,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); }
+  g.strokeStyle = 'rgba(20,12,8,.28)'; for (let i = 0; i < 7; i++) { g.lineWidth = 2 + rnd() * 3; g.beginPath(); g.arc(rnd() * W, rnd() * H, 5 + rnd() * 9, rnd() * 6, rnd() * 6 + 4); g.stroke(); }
   const normalMap = relief(c, room.floor === 'carpet' ? 3 : room.floor === 'checker' || room.floor === 'tile' || room.floor === 'slate' ? 1.1 : 1.8);
   // Contact shadows: draw off-canvas and keep only the blurred shadow.
   g.save();
@@ -81,6 +84,17 @@ export function floorTexture(room: Room, solids: Box[]): Skin {
   }
   g.restore();
   return { map: tex(c), normalMap };
+}
+
+/** Damp, soot and cracks. Tiles sideways, so anything near an edge is drawn twice. */
+function damage(g: CanvasRenderingContext2D, M: number) {
+  const wrap = (x: number, r: number, f: (x: number) => void) => { f(x); if (x < r) f(x + M); if (x > M - r) f(x - M); };
+  for (let i = 0; i < 5; i++) { // damp patches with a brown tide line
+    const x = rnd() * M, y = rnd() * M * 0.5, r = 26 + rnd() * 62, ph = rnd() * 9, shape = (cx: number, k: number) => { g.beginPath(); for (let j = 0; j <= 36; j++) { const t = (j / 36) * Math.PI * 2, q = r * k * (0.8 + 0.13 * Math.sin(t * 3 + ph) + 0.08 * Math.sin(t * 7 + ph * 2)); g.lineTo(cx + Math.cos(t) * q, y + Math.sin(t) * q * 0.8); } };
+    wrap(x, r, (cx) => { g.fillStyle = 'rgba(48,40,22,.13)'; for (const k of [1, 0.86, 0.68]) { shape(cx, k); g.fill(); } shape(cx, 1); g.strokeStyle = 'rgba(52,36,16,.26)'; g.lineWidth = 1.6; g.stroke(); });
+  }
+  for (let i = 0; i < 16; i++) { const x = rnd() * M, w = 2 + rnd() * 9, h = 60 + rnd() * 270, gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(24,20,14,.26)'); gr.addColorStop(1, 'rgba(24,20,14,0)'); g.fillStyle = gr; wrap(x, w, (cx) => g.fillRect(cx, 0, w, h)); } // runs
+  for (let i = 0; i < 3; i++) { let x = 60 + rnd() * (M - 120), y = rnd() < 0.6 ? 0 : 120 + rnd() * 120; g.strokeStyle = 'rgba(12,8,6,.55)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 11; k++) { x += rnd() * 22 - 11; y += 7 + rnd() * 15; g.lineTo(x, y); if (k % 4 === 2) { g.lineTo(x + rnd() * 26 - 13, y + rnd() * 16); g.moveTo(x, y); } } g.stroke(); } // cracks
 }
 
 /** One 2.8 m square of wall: paper, wainscot, skirting and baked corner shading. */
@@ -115,9 +129,10 @@ export function wallTexture(room: Room): Skin {
   }
   g.fillStyle = 'rgba(25,14,10,.6)'; g.fillRect(0, y(0.12), M, M);
   for (let i = 0; i < 6; i++) { g.fillStyle = `rgba(40,20,10,${rnd() * 0.03})`; g.fillRect(rnd() * M, rnd() * 160, 5 + rnd() * 22, 90 + rnd() * 220); }
+  damage(g, M);
   const normalMap = relief(c, room.wall === 'dots' || room.wall === 'stripes' ? 1.2 : 2); normalMap.wrapS = THREE.RepeatWrapping;
   const sh = g.createLinearGradient(0, 0, 0, M);
-  sh.addColorStop(0, 'rgba(12,5,18,.42)'); sh.addColorStop(0.2, 'rgba(12,5,18,.06)'); sh.addColorStop(0.8, 'rgba(12,5,18,0)'); sh.addColorStop(1, 'rgba(12,5,18,.4)');
+  sh.addColorStop(0, 'rgba(6,6,9,.72)'); sh.addColorStop(0.28, 'rgba(6,6,9,.2)'); sh.addColorStop(0.75, 'rgba(6,6,9,.1)'); sh.addColorStop(1, 'rgba(6,6,9,.55)');
   g.fillStyle = sh; g.fillRect(0, 0, M, M);
   const map = tex(c); map.wrapS = THREE.RepeatWrapping;
   return { map, normalMap };

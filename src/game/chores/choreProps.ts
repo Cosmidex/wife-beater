@@ -20,6 +20,11 @@ export function rag(seed: number, r: number) {
   g.computeVertexNormals(); return g;
 }
 
+/** A drift of suds: many small bubbles of mixed sizes, heaped in the middle. */
+function suds(b: Builder, x: number, y: number, z: number, rx: number, rz: number, n: number) {
+  for (let i = 0; i < n; i++) { const a = i * 2.4, q = Math.sqrt((i + 0.5) / n), r = 0.009 + ((i * 7) % 5) * 0.0035 + (1 - q) * 0.008; b.sph(x + Math.cos(a) * q * rx, y + (1 - q * q) * 0.03 + ((i * 3) % 4) * 0.004, z + Math.sin(a) * q * rz, r, i % 3 ? '#ffffff' : '#e6f1f4', { seg: 5, m: 'gloss' }); }
+}
+
 export function buildChoreProps(): Record<ChoreId, ChoreProp> {
   const make = (set: (g: THREE.Group) => (p: number, t: number) => void): ChoreProp => { const group = new THREE.Group(); return { group, set: set(group) }; };
   const add = (g: THREE.Group, fn: (b: Builder) => void) => { const m = prop(fn); g.add(m); return m; };
@@ -37,7 +42,7 @@ export function buildChoreProps(): Record<ChoreId, ChoreProp> {
       const messy = Array.from({ length: 7 }, (_, i) => add(g, (b) => { b.add(plate(), 2.5 + (i % 2) * 0.05, 0.935 + i * 0.03, 0.42 + (i % 3) * 0.02, i % 2 ? '#d8c9a4' : '#c7d3cf', { rx: (i % 3 - 1) * 0.1 }); b.sph(2.56, 0.95 + i * 0.03, 0.4, 0.045, '#7a4a22', { sy: 0.3, seg: 6 }); })).reverse();
       const mugs = add(g, (b) => { b.cyl(2.85, 0.93, 0.5, 0.06, 0.05, 0.12, '#d9583f'); b.cyl(2.83, 1.05, 0.48, 0.06, 0.05, 0.11, '#e0b653', { rz: 0.3 }); });
       const tidy = Array.from({ length: 7 }, (_, i) => add(g, (b) => { b.add(plate(), 3.3 + i * 0.075, 1.07, 0.42, '#f2ead6', { rz: Math.PI / 2 - 0.15 }); }));
-      const foam = add(g, (b) => { for (let i = 0; i < 12; i++) b.sph(2.3 + (i % 6) * 0.12, 0.95, 0.3 + (i % 3) * 0.12, 0.06, '#ffffff', { seg: 7 }); });
+      const foam = add(g, (b) => { suds(b, 2.36, 0.94, 0.46, 0.13, 0.15, 70); suds(b, 2.72, 0.94, 0.6, 0.12, 0.06, 40); });
       const f = swap(messy, tidy);
       return (p) => { f(p); mugs.visible = p < 0.5; foam.visible = p > 0 && p < 1; };
     }),
@@ -71,12 +76,12 @@ export function buildChoreProps(): Record<ChoreId, ChoreProp> {
       return swap(messy, tidy);
     }),
     dust: make((g) => {
-      const webs = Array.from({ length: 10 }, (_, i) => add(g, (b) => { b.sph(4.2 + (i % 5) * 0.4, 0.55 + Math.floor(i / 5) * 0.92, 14.5, 0.1, '#a59c90', { sy: 0.35, sz: 0.5, seg: 6 }); }));
+      const webs = Array.from({ length: 10 }, (_, i) => add(g, (b) => { for (let k = 0; k < 16; k++) b.sph(4.2 + (i % 5) * 0.4 + Math.sin(k * 2.4 + i) * 0.13, 0.532 + Math.floor(i / 5) * 0.92, 14.5 + Math.cos(k * 1.7) * 0.03, 0.012 + (k % 4) * 0.006, k % 2 ? '#a59c90' : '#8b8378', { sy: 0.5, seg: 5, m: 'fabric' }); }));
       return swap(webs, []);
     }),
     bed: make((g) => {
       const messy = [
-        add(g, (b) => { b.box(16.35, 0.62, 1.5, 1.3, 0.16, 1.1, '#a4606a', { ry: 0.5, rz: 0.08, r: 0.07 }); b.sph(15.7, 0.72, 1.8, 0.28, '#a4606a', { sy: 0.5 }); b.sph(16.8, 0.72, 1.1, 0.25, '#8d4d58', { sy: 0.6, sx: 1.6 }); }),
+        add(g, (b) => { b.as('fabric'); b.add(rag(4, 0.46), 16.4, 0.68, 1.5, '#a4606a', { sx: 1.35, sy: 0.62, ry: 0.5 }); b.add(rag(9, 0.3), 15.75, 0.67, 1.85, '#a4606a', { sy: 0.7 }); b.add(rag(2, 0.3), 16.85, 0.68, 1.1, '#8d4d58', { sy: 0.7, sx: 1.4 }); }),
         add(g, (b) => { b.box(16.7, 0.64, 0.75, 0.62, 0.16, 0.38, '#f0e8d2', { ry: 0.9, r: 0.07 }); b.box(15.55, 0.02, 2.75, 0.62, 0.16, 0.38, '#f0e8d2', { ry: 0.3, r: 0.07 }); }),
       ];
       const tidy = [
@@ -96,7 +101,7 @@ export function buildChoreProps(): Record<ChoreId, ChoreProp> {
     }),
     sink: make((g) => {
       const d = decal('grime', 0.62); d.rotation.x = -Math.PI / 2; d.position.set(11.58, 0.896, 3.3); g.add(d);
-      const foam = add(g, (b) => { for (let i = 0; i < 9; i++) b.sph(11.5 + (i % 3) * 0.08, 0.9, 3.2 + Math.floor(i / 3) * 0.09, 0.045, '#ffffff', { seg: 7 }); });
+      const foam = add(g, (b) => { suds(b, 11.57, 0.895, 3.3, 0.14, 0.16, 90); });
       return (p) => { d.material.opacity = 1 - p; d.visible = p < 1; foam.visible = p > 0 && p < 1; };
     }),
     mop: make((g) => {
@@ -105,7 +110,7 @@ export function buildChoreProps(): Record<ChoreId, ChoreProp> {
       return (p) => { for (const m of [d, d2]) { m.material.opacity = 1 - p; m.visible = p < 1; } };
     }),
     washer: make((g) => {
-      const basket = add(g, (b) => { b.cyl(10.72, 0, 13.9, 0.24, 0.19, 0.32, '#c79a5a'); for (let i = 0; i < 6; i++) b.sph(10.72 + Math.cos(i * 1.1) * 0.11, 0.36 + (i % 2) * 0.06, 13.9 + Math.sin(i * 1.1) * 0.11, 0.11, CLOTH[i], { sy: 0.7, seg: 7 }); });
+      const basket = add(g, (b) => { b.cyl(10.72, 0, 13.9, 0.24, 0.19, 0.32, '#c79a5a'); b.as('fabric'); for (let i = 0; i < 6; i++) b.add(rag(i + 3, 0.12), 10.72 + Math.cos(i * 1.1) * 0.09, 0.31 + (i % 2) * 0.05, 13.9 + Math.sin(i * 1.1) * 0.09, CLOTH[i]); });
       const drum = new THREE.Group(); drum.position.set(11.35, 0.46, 14.185); g.add(drum);
       drum.add(prop((b) => { for (let i = 0; i < 5; i++) b.sph(Math.cos(i * 1.26) * 0.09, Math.sin(i * 1.26) * 0.09, 0, 0.065, CLOTH[i], { sz: 0.2, seg: 7 }); }));
       return (p, t) => { basket.visible = p < 0.6; drum.visible = p >= 0.6; if (p >= 1) { drum.rotation.z = t * 5; drum.position.x = 11.35 + Math.sin(t * 40) * 0.004; } };
@@ -115,7 +120,7 @@ export function buildChoreProps(): Record<ChoreId, ChoreProp> {
       return swap(at.map(([x, z], i) => crumple(g, x, 0.87 + (i > 3 ? 0.08 : 0), z, CLOTH[(i + 2) % 6], i)), [...stack(g, 14.55, 0.87, 12.05, 3), ...stack(g, 14.55, 0.87, 12.75, 3)]);
     }),
     iron: make((g) => {
-      const wr = add(g, (b) => { for (let i = 0; i < 5; i++) b.box(12.1 + i * 0.13, 0.89, 11.2, 0.15, 0.05, 0.3, '#f0e8d2', { ry: (i % 2 ? 0.3 : -0.3), rz: i % 2 ? 0.2 : -0.2 }); b.sph(12.95, 0.93, 11.2, 0.1, '#f0e8d2', { sy: 0.6 }); });
+      const wr = add(g, (b) => { b.as('fabric'); b.add(rag(6, 0.17), 12.24, 0.895, 11.2, '#f0e8d2', { sx: 1.35, sy: 0.4 }); b.add(rag(11, 0.13), 12.56, 0.895, 11.22, '#f0e8d2', { sy: 0.4 }); b.add(rag(8, 0.13), 12.9, 0.905, 11.2, '#d9e2e6', { sy: 0.8 }); });
       const flat = add(g, (b) => { b.box(12.4, 0.89, 11.2, 0.62, 0.02, 0.32, '#f0e8d2'); b.box(12.4, 0.905, 11.2, 0.02, 0.01, 0.3, '#c9b98f'); });
       return (p) => { wr.visible = p < 0.6; flat.visible = p >= 0.6; };
     }),

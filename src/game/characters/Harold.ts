@@ -4,12 +4,12 @@ import type { Particles } from '../fx/Particles';
 import { prop } from '../world/Builder';
 import { Actor, clothTexture, Spring } from './Actor';
 
-export type HaroldAnim = 'sit' | 'idle' | 'walk' | 'stomp' | 'chase' | 'look' | 'check' | 'gasp' | 'tantrum' | 'smug' | 'wheeze';
+export type HaroldAnim = 'sit' | 'idle' | 'walk' | 'stomp' | 'chase' | 'look' | 'check' | 'gasp' | 'tantrum' | 'smug' | 'wheeze' | 'drink';
 /** Metres covered by one full cycle (two steps). Has to match art/harold.py. */
 const STRIDE: Partial<Record<HaroldAnim, number>> = { walk: 0.5 / 0.62, stomp: 0.6 / 0.58, chase: 0.74 / 0.42 };
 const stripes = () => clothTexture(64, 8, (g) => { g.fillStyle = '#dfe3d8'; g.fillRect(0, 0, 64, 8); g.fillStyle = '#58718c'; g.fillRect(0, 0, 26, 8); g.fillStyle = '#a8433b'; g.fillRect(42, 0, 5, 8); });
 
-/** The antagonist: barrel belly, tiny legs, enormous moustache, one emotion. Modelled in art/harold.py. */
+/** The antagonist: barrel belly, tiny legs, enormous moustache, never without a bottle. Modelled in art/harold.py. */
 export class Harold {
   readonly rig = new Actor('harold', { stripe: stripes() });
   anim: HaroldAnim = 'idle';
@@ -19,6 +19,9 @@ export class Harold {
   talk = 0;
   /** Out of breath after a sprint. */
   puffing = false;
+  /** Called when he hiccups. */
+  onHic: () => void = () => {};
+  private hic = 4; private jolt = 0; private sway = 0;
   fx: Particles | null = null;
   look: THREE.Vector3 | null = null;
   readonly flashlight = new THREE.SpotLight(0xfff0c4, 0, 13, 0.46, 0.55, 1.1);
@@ -31,6 +34,12 @@ export class Harold {
     const r = this.rig, H = r.handAxes('hand_R');
     this.torch = prop((b) => { b.cyl(0, -0.11, 0, 0.026, 0.026, 0.2, '#1f1a1d'); b.cyl(0, 0.09, 0, 0.05, 0.028, 0.06, '#cfa046'); b.cyl(0, 0.145, 0, 0.044, 0.044, 0.008, '#fff6d0', { m: 'gloss' }); });
     const g = new THREE.Group(); this.torch.rotation.x = Math.PI / 2; g.add(this.torch); // drawing's +y runs along the thumb
+    // The bottle never leaves his left hand. Its neck points along his thumb.
+    const L_ = r.handAxes('hand_L'), bottle = new THREE.Group(), glass = prop((b) => {
+      const c = '#4f3413', o = { seg: 28, m: 'gloss' as const };
+      b.lathe(0, -0.08, 0, [[0, 0], [0.036, 0], [0.041, 0.008], [0.041, 0.155], [0.034, 0.185], [0.017, 0.215], [0.0145, 0.28], [0.018, 0.283], [0.018, 0.296], [0.0125, 0.3], [0.0125, 0.285], [0, 0.28]], c, o);
+      b.lathe(0, -0.08, 0, [[0.0417, 0.035], [0.0424, 0.037], [0.0424, 0.118], [0.0417, 0.12]], '#cdb98a', { seg: 28, m: 'paint' }); b.lathe(0, -0.08, 0, [[0.0425, 0.066], [0.043, 0.067], [0.043, 0.092], [0.0425, 0.093]], '#8e2f35', { seg: 28, m: 'paint' });
+    }); glass.rotation.x = Math.PI / 2; bottle.add(glass); r.mount('hand_L', bottle, L_.fingers.clone().multiplyScalar(0.13).addScaledVector(L_.palm, -0.035));
     r.mount('hand_R', g, H.fingers.clone().multiplyScalar(0.13).addScaledVector(H.palm, 0.045)); this.torch.visible = false;
     this.flashlight.position.set(-0.3, 1.32, 0.6); this.flashlight.target.position.set(0, 0.55, 5);
     this.flashlight.castShadow = true; this.flashlight.shadow.mapSize.set(512, 512); this.flashlight.shadow.bias = -0.002; this.flashlight.shadow.camera.near = 0.25;
@@ -51,6 +60,9 @@ export class Harold {
 
   update(dt: number, t: number): boolean {
     const r = this.rig, a = this.anim, sp = this.speed, stride = STRIDE[a]; let stepped = false;
+    // Unsteady on his feet: the whole of him drifts and tips. Where he really stands does not change.
+    const loose = a === 'sit' || a === 'check' ? 0 : a === 'chase' || a === 'gasp' || a === 'tantrum' ? 0.45 : 1; this.sway = damp(this.sway, loose, 4, dt);
+    r.model.position.x = this.sway * 0.06 * Math.sin(t * 1.13); r.model.rotation.set(this.sway * 0.03 * Math.sin(t * 0.83 + 1), this.sway * 0.09 * Math.sin(t * 0.71), this.sway * 0.05 * Math.sin(t * 1.13 + 0.6));
     if (stride) {
       if (sp < 0.15) r.play({ idle: 1 }); else r.play({ [a]: 1 }, sp / stride, true);
     } else r.play({ [a]: 1 });
@@ -61,17 +73,20 @@ export class Harold {
     this.aim = damp(this.aim, this.torch.visible && a !== 'check' && a !== 'gasp' ? 1 : 0, 8, dt);
     if (this.aim > 0.5) { r.turn('upper_R', -0.55, 0, 0.42); r.turn('fore_R', -1.05, 0.25, 0); r.turn('hand_R', 0.1, 0, 0); }
 
+    // Hiccups.
+    if (a !== 'drink' && (this.hic -= dt) <= 0) { this.hic = 4 + Math.random() * 7; this.jolt = 1; this.onHic(); if (this.fx && a !== 'sit') { const h = r.bone('head').getWorldPosition(this.v), y = r.root.rotation.y; this.fx.emit('bubble', h.x + Math.sin(y) * 0.24, h.y + 0.05, h.z + Math.cos(y) * 0.24, 2, 0.03, 0.6); } }
+    this.jolt = Math.max(0, this.jolt - dt * 3.2); if (this.jolt > 0) { const j = Math.sin(this.jolt * Math.PI); r.turn('chest', -0.09 * j, 0, 0, true); r.turn('head', -0.12 * j, 0, 0, true); }
     const an = this.anger, sit = a === 'sit'; this.talk = Math.max(0, this.talk - dt);
-    r.mats.skin.color.setRGB(1 + an * 0.12, 1 - an * 0.36, 1 - an * 0.42);
+    r.mats.skin.color.setRGB(1.1 + an * 0.1, 0.96 - an * 0.32, 0.9 - an * 0.34); // flushed even when calm
     let hy = 0;
     if (this.look && !sit && (a === 'walk' || a === 'stomp' || a === 'chase' || a === 'idle')) { const p = r.root.position; hy = clamp(angleDiff(r.root.rotation.y, Math.atan2(this.look.x - p.x, this.look.z - p.z)), -0.8, 0.8); }
     this.headY = damp(this.headY, hy, 6, dt); if (Math.abs(this.headY) > 0.003) r.turn('head', 0, this.headY, 0, true);
     this.blink -= dt; if (this.blink < -0.16) this.blink = 2 + Math.random() * 3.5;
-    const shut = this.blink < 0 ? Math.sin((-this.blink / 0.16) * Math.PI) : 0; this.lid = damp(this.lid, sit ? 1.08 : a === 'gasp' ? -0.12 : a === 'smug' ? 0.55 : 0.12 + an * 0.12, 8, dt);
-    for (const s of ['L', 'R']) { r.turn(`lid_${s}`, this.lid + (1.08 - this.lid) * shut); r.turn(`eye_${s}`, 0.03, clamp(this.headY * 0.4, -0.3, 0.3) + (a === 'look' ? Math.sin(t * 2.6) * 0.3 : 0)); }
+    const shut = this.blink < 0 ? Math.sin((-this.blink / 0.16) * Math.PI) : 0; this.lid = damp(this.lid, sit ? 1.08 : a === 'gasp' ? -0.12 : a === 'smug' ? 0.6 : a === 'drink' ? 0.3 : 0.46 - an * 0.22, 8, dt);
+    for (const s of ['L', 'R']) { { const l = Math.min(1.08, this.lid + (s === 'L' ? 0.16 : 0)); r.turn(`lid_${s}`, l + (1.08 - l) * shut); } r.turn(`eye_${s}`, 0.03, clamp(this.headY * 0.4, -0.3, 0.3) + (s === 'L' ? -0.07 : 0.05) + 0.06 * Math.sin(t * 0.9) + (a === 'look' || a === 'drink' ? Math.sin(t * 2.6) * 0.3 : 0)); }
     for (const [s, k] of [['L', 1], ['R', -1]] as const) r.turn(`brow_${s}`, a === 'gasp' ? -0.2 : an * 0.1, 0, k * (an * 0.34 + (a === 'smug' && k > 0 ? -0.35 : 0)));
     const shout = a === 'tantrum' || a === 'gasp' ? 0.75 + Math.sin(t * 19) * 0.25 : a === 'chase' ? 0.55 + Math.sin(t * 15) * 0.25 : this.puffing ? 0.55 + Math.sin(t * 6.3) * 0.35 : sit ? 0.3 + Math.sin(t * 1.61) * 0.25 : 0;
-    r.mouth({ open: Math.max(shout, this.talk > 0 ? Math.abs(Math.sin(t * 13) * Math.sin(t * 5.1)) : 0), smile: a === 'smug' ? 0.9 : 0 }, dt);
+    r.mouth({ open: Math.max(shout, this.jolt * 0.7, a === 'drink' ? 0.3 : 0, this.talk > 0 ? Math.abs(Math.sin(t * 13) * Math.sin(t * 5.1)) : 0), smile: a === 'smug' ? 0.9 : 0 }, dt);
     const y = r.bone('hips').getWorldPosition(this.v).y, vy = dt > 0 ? clamp((y - this.lastY) / dt, -2, 2) : 0; this.lastY = y;
     r.turn('belly', this.belly.update(vy * 0.24, dt));
 

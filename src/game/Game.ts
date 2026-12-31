@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { patch, unlock, useGame, type Settings } from '../store/gameStore';
+import { patch, saveSettings, unlock, useGame, type Settings } from '../store/gameStore';
 import { NavGrid } from './ai/NavGrid';
 import { HusbandAI, type AIEvents } from './ai/HusbandAI';
 import { AudioEngine } from './audio/AudioEngine';
@@ -18,17 +18,19 @@ import { House } from './world/House';
 import { CHORES, FRONT_DOOR, HIDE_SPOTS, PLAYER_START, RECLINER, roomAt, SQUEAKS, type HideSpot } from './world/layout';
 
 const BARKS: Record<Parameters<AIEvents['bark']>[0], string[]> = {
-  wake: ['Hrmph... wha? Where are my slippers?', 'Is it lunch yet? It feels like lunch.', 'Commercial break. Time for an inspection.'],
-  noise: ['What was that?', 'Dottie? Is that you clattering about?', 'I heard something. I hear EVERYTHING.'],
-  chore: ['Why is this not done?!', 'I could write my name in this mess!', 'Unfinished! UNFINISHED!'],
-  chase: ['AHA! THERE you are!', 'DOTTIE! A word about the state of this house!', 'You call this FINISHED?!'],
-  lost: ['Where did she go...', "She can't have gone far.", 'Hmm. Light on her feet, that one.'],
-  check: ['Perhaps... in HERE?', 'Nobody hides in my furniture!', "Let's just have a look..."],
-  clear: ['Hmph. Must be the pipes.', 'Nothing. Typical.', 'This house and its noises.'],
-  wheeze: ['*wheeze* ...my knees...', 'Hold on... hold on... *puff*', 'I used to... run track...'],
-  giveup: ['Bah. My programme is on.', "I'll find her later.", 'My knees are killing me.'],
+  wake: ['Hrmph... wha? Whersh my slippers?', 'Bottle\'s empty. *hic* DOTTIE!', 'Commershal break. Inshpection time.'],
+  noise: ['Whuzzat?', 'Dottie? Izzat you clatterin\' about?', 'I heard that. *hic* I hear EVERYTHING.'],
+  chore: ['Why izh thish not done?!', 'I could shpell my name in thish mess! ...Probably.', 'Unfinished! *hic* UNFINISHED!'],
+  chase: ['AHA! THERE you are! Both of you!', 'DOTTIE! *hic* The STATE of thish houshe!', 'You call thish FINISHED?!'],
+  lost: ['Where\'d she go... where\'d the FLOOR go...', "Can't have gone far.", 'Dottieee... *hic* ...come out...'],
+  check: ['Perhapsh... in HERE?', 'Nobody hidesh in my furniture!', "Knock knock... *hic*"],
+  clear: ['Hmph. Musht be the pipes.', 'Nothing. *hic* Typical.', 'Thish housh and its noises.'],
+  wheeze: ['*wheeze* ...room\'s shpinning...', 'Hold on... hold on... *hic*', 'I ushed to... run track...'],
+  giveup: ['Bah. I need a drink.', "I'll find her later.", 'Who moved the hallway?'],
 };
 const CAUGHT_LINES = ['Buried alive under his laundry.', 'Harold had notes. So many notes.', 'He used the word "unacceptable" eleven times.', "You've been sentenced to socks."];
+
+const EXPOSURE = 1.4;
 
 /** Game manager: owns the scene, the loop and the day, and wires the other systems together. */
 export class Game {
@@ -56,10 +58,10 @@ export class Game {
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.2;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = EXPOSURE;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     host.appendChild(this.renderer.domElement);
-    this.scene.background = this.house.skies[0]; this.scene.fog = new THREE.Fog(0x2a1822, 10, 34);
+    this.scene.background = this.house.skies[0]; this.scene.fog = new THREE.Fog(0x080b10, 2.5, 21);
     this.player = new PlayerController(this.house.world);
     this.camera = new CameraController(this.cam, this.house.world);
     this.input = new Input(this.renderer.domElement);
@@ -74,6 +76,7 @@ export class Game {
     this.renderer.domElement.addEventListener('webglcontextrestored', () => { if (!this.gone && this.raf) this.photograph(); });
     this.scene.add(this.house.group, this.chores.group, this.player.model.rig.root, this.harold.rig.root, this.caughtScene.group, this.fx.points);
     this.player.model.fx = this.harold.fx = this.fx;
+    this.harold.onHic = () => { if (this.audio.playing) this.audio.hic(this.haroldVol(9), this.pan()); };
     this.house.onThunder = () => { if (this.audio.playing) this.audio.thunder(); };
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(host);
     this.applySettings(useGame.getState().settings);
@@ -128,7 +131,8 @@ export class Game {
 
   // ------------------------------------------------------------- setup
   applySettings(s: Settings) {
-    this.audio.volumes(s);
+    this.audio.volumes(s); this.renderer.toneMappingExposure = EXPOSURE * s.brightness;
+    this.camera.first = s.view === 'first'; this.camera.sway = s.shake;
     const shadows = s.quality !== 'low';
     if (this.renderer.shadowMap.enabled !== shadows) {
       this.renderer.shadowMap.enabled = shadows;
@@ -145,6 +149,7 @@ export class Game {
   private pxH = 1;
   render() {
     const h = this.house, c = this.cam.position; h.scheduleShadows();
+    h.fill.position.copy(c); h.fill.intensity = 0.55 + 0.35 * h.power;
     const env = h.env[roomAt(c.x, c.z).id]; if (env && this.scene.environment !== env) this.scene.environment = env;
     this.scene.environmentIntensity = h.reflect; this.scene.backgroundIntensity = h.skyLight; this.fx.light = 0.15 + 0.85 * h.power; this.fx.scale(this.pxH * this.cam.projectionMatrix.elements[5] * 0.5);
     if (this.post) { this.post.dread = this.danger; this.post.render(this.renderer, this.scene, this.cam, this.t); } else this.renderer.render(this.scene, this.cam);
@@ -176,6 +181,7 @@ export class Game {
   toMenu() { this.audio.suspend(false); this.stopPlay(); this.baseScore = 0; this.load(1); patch({ phase: 'menu' }); }
 
   private stopPlay() {
+    this.player.model.rig.headless.value = 0;
     this.input.enabled = false; this.input.clear(); this.input.unlock(); this.chores.cancel(); this.player.anchor = null; this.ai.speed = 0; this.camera.shake = 0; this.danger = 0;
     this.audio.work(null); this.audio.machine(false); this.audio.chasing = false; this.audio.intensity = 0; this.audio.playing = false;
     patch({ prompt: '', hint: '', working: -1, hidden: '', inspecting: false, holding: false, danger: 0, bark: '', toast: '' });
@@ -225,7 +231,7 @@ export class Game {
   step(dt: number) {
     const s = useGame.getState();
     if (s.phase === 'paused') return;
-    this.t += dt;
+    this.t += dt; this.player.first = s.phase === 'playing' && s.settings.view === 'first'; // cutscenes always act for the outside camera
     switch (s.phase) {
       case 'playing': this.play(dt, s.settings); break;
       case 'caught': this.playCaught(dt); break;
@@ -250,6 +256,7 @@ export class Game {
   private play(dt: number, set: Settings) {
     const { player: p, ai, input, chores, house } = this, dark = house.power < 0.5;
     this.elapsed += dt; this.timeLeft -= dt;
+    if (input.hit('KeyV')) saveSettings({ view: set.view === 'first' ? 'third' : 'first' });
     const m = 0.0023 * set.sensitivity; this.camera.rotate(input.dx * m, input.dy * m * (set.invertY ? -1 : 1), !!p.hidden);
 
     this.interact(dt);
@@ -380,7 +387,7 @@ export class Game {
     }
     if (p.hidden) {
       patch({ prompt: 'Press E to climb out', hint: 'Hold Space to hold your breath' });
-      if (e) { const h = p.hidden; this.ruffle(h); p.hidden = null; [p.x, p.z] = h.stand; p.yaw = h.yaw; house.world.resolve(p, PLAYER.radius); this.audio.hide(); ai.hear(p.x, p.z, 1.5); }
+      if (e) { const h = p.hidden; this.ruffle(h); p.hidden = null; [p.x, p.z] = h.stand; p.yaw = this.camera.yaw = h.yaw; house.world.resolve(p, PLAYER.radius); this.audio.hide(); ai.hear(p.x, p.z, 1.5); }
       return;
     }
     let best: { score: number; text: string; run: () => void } | null = null;
@@ -392,7 +399,7 @@ export class Game {
     };
     const chased = ai.state === 'chase';
     const open = ([x, z]: [number, number]) => house.world.clear(p.x, 0.35, p.z, x, 0.35, z);
-    for (const id of chores.pending) { const c = CHORES[id]; if (open(c.stand)) consider(c.stand[0], c.stand[1], 1.25, chased ? 0.6 : -0.1, `Press E to ${chores.progressOf(id) > 0 ? 'keep going: ' : ''}${c.prompt}`, () => { chores.begin(id); p.anchor = { x: c.stand[0], z: c.stand[1], yaw: c.yaw }; p.crouching = false; this.workT = 0; this.moveHeld = p.wantsMove(input); this.noiseT = 0.3; }, c.marker[0], c.marker[2]); }
+    for (const id of chores.pending) { const c = CHORES[id]; if (open(c.stand)) consider(c.stand[0], c.stand[1], 1.25, chased ? 0.6 : -0.1, `Press E to ${chores.progressOf(id) > 0 ? 'keep going: ' : ''}${c.prompt}`, () => { chores.begin(id); p.anchor = { x: c.stand[0], z: c.stand[1], yaw: c.yaw }; p.crouching = false; this.camera.attend(); this.workT = 0; this.moveHeld = p.wantsMove(input); this.noiseT = 0.3; }, c.marker[0], c.marker[2]); }
     for (const h of HIDE_SPOTS) if (open(h.stand)) consider(h.stand[0], h.stand[1], 1.05, 0.05, `Press E to hide ${h.view === 'under' ? 'under' : h.view === 'curtain' ? 'behind' : 'in'} ${h.name}`, () => { p.hidden = h; p.crouching = false; [p.x, p.z] = h.stand; p.yaw = h.yaw + Math.PI; p.model.act('climb'); this.ruffle(h); this.audio.hide(); ai.playerHid(h); }, h.cam[0], h.cam[2]);
     for (const q of house.doors) {
       const blocked = q.open && (dist2D(q.x, q.z, p.x, p.z) < 0.5 || dist2D(q.x, q.z, ai.x, ai.z) < 0.75);
@@ -409,7 +416,12 @@ export class Game {
   private ruffle(h: HideSpot) { this.house.cupboards[h.id]?.hold(0.45); this.fx.emit('dust', (h.stand[0] + h.cam[0]) / 2, 0.5, (h.stand[1] + h.cam[2]) / 2, 9, 0.4, 0.8); }
   private workT = 0; private moveHeld = false;
 
+  private swig = false; private swigs = 0; private resting = false;
   private animateHarold(dt: number, anim: HaroldAnim) {
+    // Most pauses on his rounds are for a drink.
+    const resting = anim === 'look' && this.ai.state === 'patrol';
+    if (resting && !this.resting && (this.swig = this.swigs++ % 3 < 2)) this.audio.gulp(this.haroldVol(9), this.pan());
+    this.resting = resting; if (resting && this.swig) anim = 'drink';
     const h = this.harold, a = this.ai, st = useGame.getState().phase;
     const sitting = anim === 'sit' && a.seated > 0.5;
     h.anim = anim === 'sit' && !sitting ? 'idle' : anim; h.speed = a.speed; h.puffing = st === 'playing' && a.wheezing;

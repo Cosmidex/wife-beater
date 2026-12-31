@@ -13,6 +13,7 @@ export async function loadModels() {
 
 /** Bones the code drives itself; clips must not fight over them. */
 const FACE = /^(eye_|lid_|brow_|bun|jaw|belly)/;
+const HEAD = /^(head|eye_|lid_|brow_|bun|jaw)/;
 const KIND: Record<string, Kind> = { skin: 'skin', eye: 'gloss', lips: 'gloss', hair: 'hair', fabric: 'fabric', dress: 'fabric', ribbed: 'fabric', stripe: 'fabric', rubber: 'gloss', leather: 'gloss', metal: 'metal' };
 interface Bone { b: THREE.Bone; rest: THREE.Quaternion; local: THREE.Quaternion; pos: THREE.Vector3; before: THREE.Quaternion; touched: boolean }
 const Q = new THREE.Quaternion(), E = new THREE.Euler();
@@ -22,6 +23,8 @@ export class Actor {
   readonly root = new THREE.Group();
   readonly model: THREE.Object3D;
   readonly mats: Record<string, THREE.MeshStandardMaterial> = {};
+  /** 1 = seen through her own eyes: the head is not drawn, but still casts its shadow. */
+  readonly headless = { value: 0 };
   private bones: Record<string, Bone> = {};
   private mixer: THREE.AnimationMixer;
   private acts: Record<string, { a: THREE.AnimationAction; w: number; to: number; dur: number }> = {};
@@ -34,7 +37,12 @@ export class Actor {
     this.model.traverse((o) => {
       if (!(o instanceof THREE.SkinnedMesh)) return;
       const slot = (o.material as THREE.Material).name;
-      o.material = this.mats[slot] ??= surface({ kind: KIND[slot] ?? 'fabric', vertexColors: true, map: maps[slot] ?? null, side: slot === 'dress' || slot === 'ribbed' ? THREE.DoubleSide : THREE.FrontSide });
+      o.material = this.mats[slot] ??= this.cutaway(surface({ kind: KIND[slot] ?? 'fabric', vertexColors: true, map: maps[slot] ?? null, side: slot === 'dress' || slot === 'ribbed' ? THREE.DoubleSide : THREE.FrontSide }));
+      if (!o.geometry.attributes.headW) { // how much each vertex belongs to the head
+        const si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight, on = o.skeleton.bones.map((b) => HEAD.test(b.name)), w = new Float32Array(si.count);
+        for (let i = 0; i < si.count; i++) for (let k = 0; k < 4; k++) if (on[si.getComponent(i, k)]) w[i] += sw.getComponent(i, k);
+        o.geometry.setAttribute('headW', new THREE.BufferAttribute(w, 1));
+      }
       o.castShadow = o.receiveShadow = true; o.frustumCulled = false;
       if (o.morphTargetDictionary && o.morphTargetInfluences) this.morph = { m: o, i: o.morphTargetDictionary };
       o.skeleton.bones.forEach((b, i) => {
@@ -52,6 +60,15 @@ export class Actor {
     }
   }
 
+  private cutaway(m: THREE.MeshStandardMaterial) {
+    const base = m.onBeforeCompile, key = m.customProgramCacheKey();
+    m.onBeforeCompile = (sh, r) => {
+      base.call(m, sh, r); sh.uniforms.uHeadless = this.headless;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float headW; varying float vHead;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvHead = headW;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vHead; uniform float uHeadless;').replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (uHeadless * vHead > 0.2) discard;');
+    };
+    m.customProgramCacheKey = () => `${key}head`; return m;
+  }
   bone(n: string) { return this.bones[n].b; }
   /** Hangs an object on a bone, positioned in the character's own rest-pose axes (y up, z forward). */
   mount(n: string, o: THREE.Object3D, offset = new THREE.Vector3(), axes?: THREE.Matrix4) {
@@ -112,7 +129,7 @@ export class Actor {
   }
   dispose() { this.mixer.stopAllAction(); for (const k in this.mats) { this.mats[k].map?.dispose(); this.mats[k].dispose(); } this.model.traverse((o) => { if (o instanceof THREE.SkinnedMesh) o.skeleton.dispose(); }); }
 }
-const GAITS = new Set(['walk', 'run', 'sneak', 'stomp', 'chase']);
+const GAITS = new Set(['walk', 'run', 'sneak', 'stomp', 'chase', 'fpwalk', 'fprun']);
 
 /** Small repeating cloth patterns, drawn once. */
 export function clothTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void) {

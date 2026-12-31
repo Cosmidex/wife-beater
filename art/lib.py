@@ -190,11 +190,17 @@ class Character:
     def bake(s, name, dur, solve, loop=True):
         n = max(2, round(dur * FPS)); fr = [solve((i % n) / n if loop else i / n) for i in range(n + 1)]
         fr = s.post(fr, loop) if hasattr(s, 'post') else fr
+        for n_ in s.order:  # a bone that spins faster than this between frames is a solver flip, not acting
+            for i in range(n):
+                R = fr[i][0][n_].T @ fr[i + 1][0][n_]; w = math.degrees(math.acos(np.clip((np.trace(R) - 1) / 2, -1, 1)))
+                if w > 50: print(f'WARN {name}: {n_} turns {w:.0f} degrees at frame {i}'); break
         act = bpy.data.actions.new(name); act.use_fake_user = True; s.key(act, fr); s.clips[name] = act
         for b in s.arm.pose.bones: b.rotation_quaternion = (1, 0, 0, 0); b.location = (0, 0, 0)
 
     def export(s, path):
         s.arm.animation_data.action = None
+        for o in list(bpy.data.objects):  # the preview floor, lights and camera are not part of the character
+            if o is not s.arm and o.parent is not s.arm: bpy.data.objects.remove(o)
         bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_animation_mode='ACTIONS', export_vertex_color='ACTIVE', export_all_vertex_colors=False, export_morph=True, export_morph_normal=True,
             export_force_sampling=True, export_optimize_animation_size=True, export_yup=True, export_skins=True, export_apply=False)
 
@@ -217,6 +223,9 @@ def ik(root, target, l1, l2, pole):
     d = target - root; L = np.linalg.norm(d); L2 = min(max(L, abs(l1 - l2) + .01), (l1 + l2) * .9985); u = d / (L + 1e-9); b = unit(pole - u * np.dot(pole, u))
     a = math.acos(np.clip((l1 * l1 + L2 * L2 - l2 * l2) / (2 * l1 * L2), -1, 1)); d1 = u * math.cos(a) + b * math.sin(a); d2 = unit(u * L2 - d1 * l1)
     return d1, d2, b
+def past(b, d1, d2):
+    """Carries the bend direction b over a hinge from d1 to d2. Unlike projecting b, this stays put when the joint folds past 90 degrees."""
+    n = unit(b - d1 * np.dot(b, d1)); return unit(n * np.dot(d1, d2) - d1 * np.dot(n, d2))
 class Humanoid(Character):
     """Adds pose(): pelvis/chest/head orientations, planted feet and either swung or IK-reaching arms."""
     def rest(s):
@@ -239,7 +248,7 @@ class Humanoid(Character):
             x, y, z, fp, fy = tuple(ft or ()) + (J['foot_L'][0] * sg, 0, 0, 0, 0)[len(ft or ()):]; Rf = ry(fy) @ rx(fp)
             ank = V(x, s.ankle + y, z + J['foot_L'][2]); pole = ry(fy * .7) @ np.asarray(kn if kn is not None else V(sg * .12, 0, 1), float)
             d1, d2, b = ik(P['thigh_' + sd], ank, s.lt, s.ls, pole); B0 = basis(J['shin_L'] - J['thigh_L'], FWD); B1 = basis(J['foot_L'] - J['shin_L'], FWD)
-            A['thigh_' + sd] = basis(d1, b) @ B0.T; A['shin_' + sd] = basis(d2, b) @ B1.T; A['foot_' + sd] = Rf; A['toe_' + sd] = ry(fy) @ rx(min(0, fp) if fp < 0 else fp * .15)
+            A['thigh_' + sd] = basis(d1, b) @ B0.T; A['shin_' + sd] = basis(d2, past(b, d1, d2)) @ B1.T; A['foot_' + sd] = Rf; A['toe_' + sd] = ry(fy) @ rx(min(0, fp) if fp < 0 else fp * .15)
             # arms
             rd = unit(J['fore_' + sd] - J['upper_' + sd]); rf = unit(J['hand_' + sd] - J['fore_' + sd]); back = V(0, 0, -1); rn = unit(np.cross(V(0, 0, sg), rf)); rest_n = rn if rn[0] * sg < 0 else -rn
             spec = spec or dict(swing=0, out=.18, bend=.3)
@@ -249,7 +258,10 @@ class Humanoid(Character):
             else:
                 T = A['chest'] if spec.get('local', 1) else np.eye(3); d1 = T @ rx(-spec['swing']) @ rz(sg * spec.get('out', .15)) @ DOWN; tw = spec.get('twist', 0)
                 b = unit(T @ (rx(-spec['swing']) @ ry(-sg * tw) @ back)); b = unit(b - d1 * np.dot(b, d1)); bd = spec.get('bend', .3); d2 = unit(d1 * math.cos(bd) - b * math.sin(bd)); Ah = None
-            A['upper_' + sd] = basis(d1, b) @ basis(rd, back).T; bb = b if abs(np.dot(b, d2)) < .98 else d1; A['fore_' + sd] = basis(d2, bb) @ basis(rf, back).T
+            A['upper_' + sd] = basis(d1, b) @ basis(rd, back).T; A['fore_' + sd] = basis(d2, past(b, d1, d2)) @ basis(rf, back).T
+            if Ah is not None:  # a wrist only bends: let the forearm roll along with the hand, or the skin creases (easing off near half a turn, where the direction would flip)
+                r = Matrix((Ah @ A['fore_' + sd].T).tolist()).to_quaternion(); tw = 2 * math.atan2(np.dot((r.x, r.y, r.z), d2), r.w); tw = (tw + math.pi) % (2 * math.pi) - math.pi
+                A['fore_' + sd] = np.array(Matrix.Rotation(tw * .62 * (1 - (abs(tw) / math.pi) ** 4), 3, Vector(d2))) @ A['fore_' + sd]
             A['hand_' + sd] = Ah if Ah is not None else A['fore_' + sd] @ rx(spec.get('wrist', 0)); hx = A['hand_' + sd]; tax = V(0, 0, 1) * sg
             A['fingers_' + sd] = hx @ rz(-sg * cu * 1.5)
         fixed |= {n for n in s.order if n[:-2] in ('thigh', 'shin', 'foot', 'toe', 'upper', 'fore', 'hand', 'fingers')}; settle()

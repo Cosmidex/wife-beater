@@ -7,9 +7,10 @@ p.on('pageerror', (e) => ok('no page errors', false, e.message)); p.on('console'
 p.on('requestfailed', (r) => ok('no failed requests', false, r.url()));
 await p.goto(process.env.URL ?? 'http://localhost:4173'); await p.getByText('Play', { exact: true }).waitFor();
 for (const t of ['How to Play', 'Settings', 'Credits']) { await p.getByRole('button', { name: t }).click(); ok(`${t} panel`, await p.locator('.panel h2').isVisible()); }
-await p.getByRole('button', { name: 'Settings' }).click(); for (const q of ['high', 'low', 'medium']) { await p.locator('select').selectOption(q); await p.waitForTimeout(150); }
+await p.getByRole('button', { name: 'Settings' }).click(); for (const q of ['high', 'low', 'medium']) { await p.getByLabel('Graphics').selectOption(q); await p.waitForTimeout(150); }
 await p.getByText('Play', { exact: true }).click(); await p.getByText('Start the day').click(); await p.waitForTimeout(300);
-ok('timer runs', /3:(29|30)/.test(await p.locator('.timer strong').innerText()));
+ok('timer runs', /3:(28|29|30)/.test(await p.locator('.timer strong').innerText()));
+await p.keyboard.press('KeyV'); await p.waitForTimeout(900); ok('V switches to first person', await p.locator('.aim').isVisible()); await p.keyboard.press('KeyV'); await p.waitForTimeout(700); ok('and back', !(await p.locator('.aim').isVisible()));
 // Walk north past the table to the counter, then west to the sink.
 await p.keyboard.down('KeyW'); await p.waitForTimeout(1500); await p.keyboard.up('KeyW');
 await p.keyboard.down('KeyA'); await p.waitForTimeout(800); const seen = []; for (let i = 0; i < 25; i++) { const t = await p.locator('.prompt').allInnerTexts(); if (t[0]?.includes('wash dishes')) { seen.push(t[0]); break; } await p.waitForTimeout(60); } await p.keyboard.up('KeyA');

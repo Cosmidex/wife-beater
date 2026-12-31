@@ -1,19 +1,19 @@
 import * as THREE from 'three';
 
-/** Direction towards the setting sun: north-west and low, so it reaches deep into the kitchen, bathroom and bedroom. */
+/** Direction towards the moon: north-west and low, so it reaches deep into the kitchen, bathroom and bedroom. */
 export const SUN = new THREE.Vector3(-0.42, 0.36, -0.83).normalize();
 const D = 0.36 / Math.hypot(0.42, 0.36, 0.83), W = 2048, H = 1024;
 
-/** Painted neighbourhood at dusk, seen through the windows. */
+/** Painted neighbourhood at night, seen through the windows. */
 export function skyTexture(storm: boolean): THREE.Texture {
   const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d')!;
   let s = 11; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647), hy = H / 2;
   const sky = g.createLinearGradient(0, 0, 0, hy);
-  (storm ? [[0, '#0b0e1c'], [0.6, '#1b2138'], [0.9, '#333a55'], [1, '#474c62']] : [[0, '#2b2a5e'], [0.45, '#6d4583'], [0.7, '#c9607a'], [0.88, '#f58b58'], [1, '#ffc27a']]).forEach(([k, v]) => sky.addColorStop(k as number, v as string));
+  (storm ? [[0, '#0b0e1c'], [0.6, '#1b2138'], [0.9, '#333a55'], [1, '#474c62']] : [[0, '#05070d'], [0.45, '#0b111c'], [0.75, '#162130'], [0.92, '#243242'], [1, '#2f3d49']]).forEach(([k, v]) => sky.addColorStop(k as number, v as string));
   g.fillStyle = sky; g.fillRect(0, 0, W, hy);
   const sx = (Math.atan2(SUN.z, SUN.x) / (2 * Math.PI) + 0.5) * W, sy = hy - (Math.asin(D) / Math.PI) * H;
-  if (!storm) { const r = g.createRadialGradient(sx, sy, 4, sx, sy, 330); r.addColorStop(0, 'rgba(255,250,215,1)'); r.addColorStop(0.08, 'rgba(255,225,150,.95)'); r.addColorStop(0.3, 'rgba(255,165,95,.4)'); r.addColorStop(1, 'rgba(255,130,80,0)'); g.fillStyle = r; g.fillRect(sx - 340, sy - 340, 680, 680); }
-  for (let i = 0; i < 46; i++) { const x = rnd() * W, y = hy * (0.25 + rnd() * 0.62), w = 60 + rnd() * 220; for (let k = 0; k < 7; k++) { g.fillStyle = storm ? `rgba(20,24,44,${0.1 + rnd() * 0.12})` : `rgba(255,${150 + rnd() * 70},${130 + rnd() * 50},${0.03 + rnd() * 0.06})`; g.beginPath(); g.ellipse(x + (rnd() - 0.5) * w, y + (rnd() - 0.5) * 16, w * (0.2 + rnd() * 0.35), 4 + rnd() * 12, 0, 0, 7); g.fill(); } }
+  if (!storm) { const r = g.createRadialGradient(sx, sy, 4, sx, sy, 330); r.addColorStop(0, 'rgba(205,222,240,.5)'); r.addColorStop(0.12, 'rgba(150,178,205,.28)'); r.addColorStop(1, 'rgba(90,120,150,0)'); g.fillStyle = r; g.fillRect(sx - 340, sy - 340, 680, 680); g.fillStyle = '#dfe8ee'; g.beginPath(); g.arc(sx, sy, 24, 0, 7); g.fill(); g.fillStyle = 'rgba(120,140,160,.35)'; for (const [x, y, q] of [[-8, -5, 7], [7, 6, 5], [3, -11, 4]]) { g.beginPath(); g.arc(sx + x, sy + y, q, 0, 7); g.fill(); } }
+  for (let i = 0; i < 46; i++) { const x = rnd() * W, y = hy * (0.25 + rnd() * 0.62), w = 60 + rnd() * 220; for (let k = 0; k < 7; k++) { g.fillStyle = storm ? `rgba(20,24,44,${0.1 + rnd() * 0.12})` : `rgba(${20 + rnd() * 30},${30 + rnd() * 30},${44 + rnd() * 30},${0.08 + rnd() * 0.12})`; g.beginPath(); g.ellipse(x + (rnd() - 0.5) * w, y + (rnd() - 0.5) * 16, w * (0.2 + rnd() * 0.35), 4 + rnd() * 12, 0, 0, 7); g.fill(); } }
   const layer = (col: string, lit: string, step: number, size: number, base: number) => {
     for (let x = -40; x < W + 40; x += step * (0.7 + rnd() * 0.7)) {
       const w = size * (0.8 + rnd() * 0.6), h = size * (0.42 + rnd() * 0.25), y = hy + base; g.fillStyle = col;
@@ -23,10 +23,10 @@ export function skyTexture(storm: boolean): THREE.Texture {
       } else for (let k = 0; k < 6; k++) { g.beginPath(); g.arc(x + w * (0.2 + rnd() * 0.6), y - h * (0.5 + rnd() * 1.1), size * (0.16 + rnd() * 0.12), 0, 7); g.fill(); }
     }
   };
-  g.fillStyle = storm ? '#10131d' : '#33283f'; g.fillRect(0, hy, W, H - hy);
-  layer(storm ? '#262b3f' : '#a0587a', '#ffd48a', 90, 40, 3); layer(storm ? '#171a29' : '#5b3765', '#ffcf7a', 150, 74, 12);
-  g.fillStyle = storm ? '#0d1016' : '#2b2338'; for (let x = 0; x < W; x += 9) g.fillRect(x, hy + 8, 6, 26); g.fillRect(0, hy + 14, W, 4);
-  g.strokeStyle = storm ? '#0d1016' : '#3a2844'; g.lineWidth = 3; for (let x = 60; x < W; x += 330) { g.fillRect(x, hy - 105, 5, 120); g.fillRect(x - 18, hy - 95, 41, 4); g.beginPath(); g.moveTo(x, hy - 93); g.quadraticCurveTo(x + 165, hy - 62, x + 330, hy - 93); g.lineWidth = 1.2; g.stroke(); }
+  g.fillStyle = storm ? '#10131d' : '#0a0e14'; g.fillRect(0, hy, W, H - hy);
+  layer(storm ? '#262b3f' : '#1a2530', storm ? '#ffd48a' : '#2a3038', 90, 40, 3); layer(storm ? '#171a29' : '#0f161e', '#a8823f', 150, 74, 12);
+  g.fillStyle = storm ? '#0d1016' : '#080c11'; for (let x = 0; x < W; x += 9) g.fillRect(x, hy + 8, 6, 26); g.fillRect(0, hy + 14, W, 4);
+  g.strokeStyle = storm ? '#0d1016' : '#080c11'; g.lineWidth = 3; for (let x = 60; x < W; x += 330) { g.fillRect(x, hy - 105, 5, 120); g.fillRect(x - 18, hy - 95, 41, 4); g.beginPath(); g.moveTo(x, hy - 93); g.quadraticCurveTo(x + 165, hy - 62, x + 330, hy - 93); g.lineWidth = 1.2; g.stroke(); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.mapping = THREE.EquirectangularReflectionMapping; return t;
 }
 

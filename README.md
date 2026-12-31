@@ -22,6 +22,7 @@ npm run build    # type-check and production build in dist/
 | C | Crouch: silent, harder to see |
 | E | Do a chore, open or close doors, hide or climb out |
 | Space | Rush a chore (faster, louder), or hold your breath while hiding |
+| V | Switch between first and third person |
 | Esc / P | Pause |
 
 ## The week
@@ -72,8 +73,8 @@ Body shapes are in `art/dottie.py` and `art/harold.py`. Dottie's animations are 
 
 | Quality | What you get |
 |---|---|
-| Low | Colour grading only: no shadows, sunbeams on the floor or bloom |
-| Medium | Adds lamp and sun shadows, and bloom |
+| Low | Colour grading only: no shadows, moonlight or bloom |
+| Medium | Adds lamp and moon shadows, and bloom |
 | High | Medium plus ambient occlusion and a higher resolution |
 
 At any setting the resolution drops by itself if the frame rate falls below about 38.
@@ -87,6 +88,7 @@ npm run test:play                        # rules: chores, hiding, senses, catchi
 node tests/playtest.mjs bot 1,2,3,4,5 6  # a bot plays each day six times
 node tests/scenes.mjs                    # screenshots of key moments
 node tests/shots.mjs                     # screenshots of every room
+node tests/firstperson.mjs               # every chore and gait through her eyes
 node tests/anim.mjs dottie               # close-ups of every animation (or: harold)
 URL=http://localhost:5173 node tests/realtime.mjs  # real key presses in real time
 ```

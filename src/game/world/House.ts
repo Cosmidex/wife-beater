@@ -29,10 +29,12 @@ export class House {
   private boxes = {} as Record<RoomId, RoomEnv>;
   private glow!: THREE.Mesh;
   /** The television, or her candle during a blackout. */
-  private extra = new THREE.PointLight(0x7fb7ff, 1.6, 4.5, 1.7);
-  private hemi = new THREE.HemisphereLight(0xd8cbe6, 0x8a6a58, 0.4);
-  /** The setting sun, or lightning during Thursday's storm. */
-  readonly sun = new THREE.DirectionalLight(0xff9a58, 4.4);
+  private extra = new THREE.PointLight(0x7fb7ff, 1.6, 5.5, 1.7);
+  /** A faint light at the viewpoint: whatever is close stays readable while the far end of the room does not. */
+  readonly fill = new THREE.PointLight(0xcfd8e0, 0, 6, 1.3);
+  private hemi = new THREE.HemisphereLight(0x8fa6bd, 0x3a3a3c, 0.2);
+  /** Moonlight, or lightning during Thursday's storm. */
+  readonly sun = new THREE.DirectionalLight(MOON, 1.8);
   private beams = sunbeams();
   readonly skies = [skyTexture(false), skyTexture(true)];
   storm = false; private bolt = 0; private nextBolt = 6; private frame = 0;
@@ -40,7 +42,7 @@ export class House {
   onThunder: () => void = () => {};
   /** Without shadows nothing would stop the sun at the walls, so it is left out. */
   shadows = true;
-  /** 0 = golden hour, 1 = the sun has gone. */
+  /** 0 = the day begins, 1 = time is up. The lamps sink as it goes. */
   dusk = 0;
   /** 1 = mains on, 0 = blackout. Eased, so outages flicker down. */
   power = 1;
@@ -73,6 +75,7 @@ export class House {
       const r = roomAt(p.x, p.z), m = new THREE.Mesh(new THREE.PlaneGeometry(p.w, p.h), this.mat(r.id, { kind: 'paint', map: painting([1, 0, 3, 2, 1, 4, 0, 3][i % 8], p.w, p.h) }));
       if (p.axis === 'x') { const n = p.z < (r.z0 + r.z1) / 2 ? 1 : -1; m.position.set(p.x, p.y, p.z + n * 0.0255); m.rotation.y = n > 0 ? 0 : Math.PI; }
       else { const n = p.x < (r.x0 + r.x1) / 2 ? 1 : -1; m.position.set(p.x + n * 0.0255, p.y, p.z); m.rotation.y = (n * Math.PI) / 2; }
+      m.receiveShadow = true; // or the moon would light it through the wall
       this.group.add(m);
     });
   }
@@ -81,8 +84,8 @@ export class House {
   bakeReflections(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
     const old = this.probes; this.probes = [];
     const gen = new THREE.PMREMGenerator(renderer);
-    this.sun.shadow.needsUpdate = true;
-    for (const r of ROOMS) { this.assign(this.boxes[r.id].pos, 0, true); for (const p of this.pool) { this.shine(p, 1, 0); p.l.shadow.needsUpdate = true; } const t = gen.fromScene(scene, 0.01, 0.05, 40, { size: ENV_SIZE, position: this.boxes[r.id].pos }); this.probes.push(t); this.env[r.id] = t.texture; }
+    this.sun.shadow.needsUpdate = true; this.fill.intensity = 0;
+    for (const r of ROOMS) { this.assign(this.boxes[r.id].pos, 0, true); for (const p of this.pool) { this.shine(p, 1, -1); p.l.shadow.needsUpdate = true; } const t = gen.fromScene(scene, 0.01, 0.05, 40, { size: ENV_SIZE, position: this.boxes[r.id].pos }); this.probes.push(t); this.env[r.id] = t.texture; }
     gen.dispose(); this.focus.x = 1e3;
     for (const m of this.roomMats) m.envMap = this.env[m.userData.room as RoomId];
     old.forEach((p) => p.dispose());
@@ -158,7 +161,7 @@ export class House {
         b.box(0.02, 0, o.c, 0.08, 2.13, o.w, '#8e2f35');
         for (const y of [0.2, 1.15]) for (const s of [-1, 1]) b.box(0.075, y, o.c + s * 0.27, 0.03, 0.72, 0.36, '#a23c41');
         b.sph(0.13, 1.02, o.c + 0.45, 0.05, '#e0b653');
-        g.box(0.09, 1.62, o.c, 0.02, 0.36, 0.7, '#d9743f');
+        g.box(0.09, 1.62, o.c, 0.02, 0.36, 0.7, '#2c4256');
         b.box(0.75, 0.005, o.c, 0.7, 0.03, 1.1, '#8b7347');
       }
     }
@@ -200,13 +203,13 @@ export class House {
 
   private lighting() {
     this.group.add(this.hemi);
-    for (const r of ROOMS) for (const l of r.light) this.lamps.push({ x: l.x, y: r.id === 'hall' ? 2.36 : 2.08, z: l.z, color: new THREE.Color(l.color).lerp(new THREE.Color(0xfff4e6), 0.45), base: l.power * 14, room: r.id });
+    for (const r of ROOMS) for (const l of r.light) this.lamps.push({ x: l.x, y: r.id === 'hall' ? 2.36 : 2.08, z: l.z, color: new THREE.Color(l.color).lerp(new THREE.Color(0xffdca0), 0.5), base: l.power * 7.5, room: r.id });
     for (let i = 0; i < 5; i++) {
-      const p = new THREE.PointLight(0xffffff, 0, 9.5, 1.5);
+      const p = new THREE.PointLight(0xffffff, 0, 8, 1.75);
       p.castShadow = true; p.shadow.mapSize.set(512, 512); p.shadow.camera.near = 0.08; p.shadow.bias = -0.002; p.shadow.normalBias = 0.03; p.shadow.radius = 2.5; p.shadow.autoUpdate = false;
       this.group.add(p); this.pool.push({ l: p, lamp: i, w: 1, stale: 1 }); this.place(this.pool[i], i);
     }
-    this.group.add(this.extra);
+    this.group.add(this.extra, this.fill);
     const s = this.sun; s.target.position.set(HOUSE.w / 2, 0.5, HOUSE.d / 2); s.position.copy(s.target.position).addScaledVector(SUN, 20); s.castShadow = true;
     const c = s.shadow.camera; c.left = -13; c.right = 13; c.top = 8; c.bottom = -8; c.near = 1; c.far = 40;
     s.shadow.mapSize.set(2048, 2048); s.shadow.bias = -0.0008; s.shadow.normalBias = 0.02; s.shadow.autoUpdate = false;
@@ -214,7 +217,7 @@ export class House {
   }
 
   private place(p: (typeof this.pool)[number], lamp: number) { const o = this.lamps[lamp]; p.lamp = lamp; p.stale = 99; p.l.position.set(o.x, o.y, o.z); p.l.color.copy(o.color); }
-  private shine(p: (typeof this.pool)[number], on: number, t: number) { const o = this.lamps[p.lamp]; p.l.intensity = o.base * on * p.w * (0.97 + 0.03 * Math.sin(t * 9 + p.lamp * 2)); }
+  private shine(p: (typeof this.pool)[number], on: number, t: number) { const o = this.lamps[p.lamp]; p.l.intensity = o.base * on * p.w * (t < 0 ? 1 : (1 - 0.3 * this.dusk) * falter(p.lamp, t)); } // t < 0: steady, for the reflection photographs
   /** Hands the pool to the lamps nearest the camera, lamps in the same room first. Swaps fade unless the view jumped. */
   private assign(at: THREE.Vector3, dt: number, jump = at.distanceTo(this.focus) > 4) {
     this.focus.copy(at); const room = roomAt(at.x, at.z).id, held = this.pool.map((p) => p.lamp);
@@ -246,21 +249,22 @@ export class House {
     const flick = cutting ? 0.4 + Math.random() * 0.6 : 1, on = this.power * flick;
     this.pool.forEach((o) => { this.shine(o, on, t); for (const m of busy) { const d = Math.hypot(m.x - o.l.position.x, m.z - o.l.position.z); if (d < 7.5) o.stale += 1 / (1 + d); } });
     const her = movers[0], dark = this.power < 0.5 && her;
-    if (dark) { this.extra.position.set(her.x, 1.5, her.z); this.extra.color.set(0xffb060); this.extra.intensity = (0.5 - this.power) * 9 * (0.94 + 0.06 * Math.sin(t * 11)); }
+    if (dark) { this.extra.position.set(her.x, 1.5, her.z); this.extra.color.set(0xffb060); this.extra.intensity = (0.5 - this.power) * 7 * (0.94 + 0.06 * Math.sin(t * 11)); }
     else { this.extra.position.set(17.5, 1, 14); this.extra.color.set(0x7fb7ff); this.extra.intensity = Math.max(0, this.power * 2 - 1) * (1.5 + Math.sin(t * 13) * 0.3 + Math.sin(t * 4.7) * 0.4); }
     if (this.storm) {
       if ((this.nextBolt -= dt) <= 0) { this.nextBolt = 8 + Math.random() * 13; this.bolt = 1; this.onThunder(); }
       this.bolt = Math.max(0, this.bolt - dt * 1.5);
     }
     // Lightning stutters: two or three quick flashes, then dark.
-    const flash = this.storm ? this.bolt * (Math.sin(this.bolt * 34) > -0.2 ? 1 : 0.15) : 0, gold = this.storm ? 0 : 1 - this.dusk * 0.72;
-    this.sun.color.set(this.storm ? 0xbfd0ff : 0xff9a58); if (!this.storm) this.sun.color.lerp(DUSK, this.dusk * 0.7);
-    this.sun.intensity = !this.shadows ? 0 : this.storm ? 0.12 + flash * 7 : 4.6 * gold;
-    this.beams.set(t, this.storm ? flash * 0.5 : gold, this.sun.color);
-    this.hemi.intensity = 0.2 + 0.62 * this.power + flash * 0.5;
-    this.glass.opacity = 0.1; (this.glow.material as THREE.MeshBasicMaterial).color.setScalar(0.04 + 1.9 * on);
-    const refl = 0.12 + 0.55 * on + flash * 0.3; for (const m of this.roomMats) m.envMapIntensity = refl * (m.userData.wall ? 0.7 : 1);
-    this.reflect = refl; this.skyLight = this.storm ? 0.25 + flash * 2.2 : 0.55 + 0.75 * gold;
+    const near = this.lamps.findIndex((o) => o.room === roomAt(eye.x, eye.z).id);
+    const flash = this.storm ? this.bolt * (Math.sin(this.bolt * 34) > -0.2 ? 1 : 0.15) : 0, moon = this.storm ? 0 : 1 - this.dusk * 0.4;
+    this.sun.color.set(this.storm ? 0xbfd0ff : MOON);
+    this.sun.intensity = !this.shadows ? 0 : this.storm ? 0.12 + flash * 7 : 1.9 * moon;
+    this.beams.set(t, this.storm ? flash * 0.5 : moon * 0.8, this.sun.color);
+    this.hemi.intensity = 0.34 + 0.14 * this.power + flash * 0.5;
+    this.glass.opacity = 0.1; (this.glow.material as THREE.MeshBasicMaterial).color.setScalar(0.03 + 1.25 * on * falter(near, t));
+    const refl = 0.07 + 0.42 * on + flash * 0.3; for (const m of this.roomMats) m.envMapIntensity = refl * (m.userData.wall ? 0.7 : 1);
+    this.reflect = refl; this.skyLight = this.storm ? 0.25 + flash * 2.2 : 0.9;
   }
   reflect = 1; skyLight = 1;
   /** Picks which shadow maps to redraw this frame: at most two lamps, the most disturbed first. */
@@ -271,7 +275,9 @@ export class House {
   }
 }
 const ENV_SIZE = 128;
-const DUSK = new THREE.Color(0xc2476a);
+const MOON = 0x8fb4dc;
+/** Old wiring: now and then a bulb sags and recovers. Soft and seldom, so it never strobes. */
+const falter = (i: number, t: number) => 0.96 + 0.04 * Math.sin(t * 5 + i * 2) - 0.45 * THREE.MathUtils.smoothstep(Math.sin(t * 0.43 + i * 2.1) * Math.sin(t * 0.171 + i * 5.3), 0.72, 0.9) * (0.6 + 0.4 * Math.sin(t * 7 + i));
 
 function mergePlain(geos: THREE.BufferGeometry[]) {
   const pos: number[] = [], nor: number[] = [], uv: number[] = [];

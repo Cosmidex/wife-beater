@@ -94,7 +94,7 @@ export const HIDE_SPOTS: HideSpot[] = [
   { id: 'hallCloset', name: 'the coat closet', room: 'hall', stand: [18.75, 7.5], cam: [19.12, 1.4, 7.5], yaw: -PI / 2, view: 'slats' },
 ];
 
-export type ActionAnim = 'wash' | 'wipe' | 'scrub' | 'sweep' | 'mop' | 'tidy' | 'fold' | 'iron' | 'vacuum' | 'press' | 'dust' | 'cook';
+export type ActionAnim = 'wash' | 'wipe' | 'scrub' | 'sweep' | 'mop' | 'tidy' | 'gather' | 'fold' | 'iron' | 'vacuum' | 'press' | 'dust' | 'cook';
 export type LoopSound = 'water' | 'broom' | 'mop' | 'cloth' | 'squeak' | 'sizzle' | 'vacuum' | 'steam' | 'clink' | 'none';
 
 export interface ChoreDef {
@@ -126,7 +126,7 @@ export const CHORES: Record<ChoreId, ChoreDef> = {
   fold: { id: 'fold', room: 'laundry', label: 'Fold the laundry', prompt: 'fold laundry', time: 7.5, noise: 1, points: 150, stand: [13.82, 12.4], yaw: PI / 2, marker: [14.5, 1.5, 12.4], anim: 'fold', sound: 'cloth' },
   iron: { id: 'iron', room: 'laundry', label: 'Iron his shirts', prompt: 'iron shirts', time: 7, noise: 3.5, points: 150, stand: [12.4, 11.8], yaw: PI, marker: [12.4, 1.5, 11.2], anim: 'iron', sound: 'steam' },
   vacuum: { id: 'vacuum', room: 'hall', label: 'Vacuum the hallway', prompt: 'vacuum the carpet', time: 7.5, noise: 9, points: 220, stand: [7, 7.45], yaw: PI / 2, marker: [7.4, 1.2, 7.45], anim: 'vacuum', sound: 'vacuum' },
-  mugs: { id: 'mugs', room: 'den', label: 'Collect his dirty mugs', prompt: 'collect the mugs', time: 4.5, noise: 3.5, points: 220, stand: [18.6, 12.72], yaw: PI, marker: [18.6, 1.2, 12.1], anim: 'tidy', sound: 'clink' },
+  mugs: { id: 'mugs', room: 'den', label: 'Collect his dirty mugs', prompt: 'collect the mugs', time: 4.5, noise: 3.5, points: 220, stand: [18.6, 12.72], yaw: PI, marker: [18.6, 1.2, 12.1], anim: 'gather', sound: 'clink' },
 };
 
 export const SQUEAKS: [number, number][] = [[4.4, 7.5], [11.7, 7.3], [16, 7.6], [8.4, 9.9], [1.4, 4.7], [14.5, 5.4], [9, 12.6]];

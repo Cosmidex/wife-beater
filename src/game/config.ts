@@ -55,7 +55,7 @@ export interface DayConfig {
 export const DAYS: DayConfig[] = [
   {
     day: 1, name: 'Monday', time: 210,
-    twist: 'Harold is dozing in his recliner. Learn the house while he snores.',
+    twist: 'Harold is passed out in his recliner. Learn the house while he snores.',
     chores: ['dishes', 'sweep', 'bed', 'mirror', 'washer'],
     husband: { patrolSpeed: 1.35, searchSpeed: 1.8, chaseSpeed: 2.7, sight: 7.5, detect: 0.7, hearing: 0.85, firstIdle: 24, idleChance: 0.3, randomness: 0, hunch: 0, checkHide: 0.15, patrolCheck: 0 },
     squeaky: false, blackoutAt: null, flickers: false, muddyBoots: false, escape: false,

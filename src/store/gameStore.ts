@@ -5,7 +5,7 @@ export type Phase = 'menu' | 'intro' | 'playing' | 'paused' | 'caught' | 'gameov
 export type AIState = 'idle' | 'patrol' | 'investigate' | 'suspicious' | 'chase' | 'attack';
 
 export interface ChoreView { id: ChoreId; label: string; room: RoomId; roomName: string; done: boolean }
-export interface Settings { master: number; music: number; sfx: number; sensitivity: number; invertY: boolean; quality: 'low' | 'medium' | 'high'; shake: boolean }
+export interface Settings { master: number; music: number; sfx: number; sensitivity: number; invertY: boolean; quality: 'low' | 'medium' | 'high'; shake: boolean; view: 'third' | 'first'; brightness: number }
 
 export interface GameState {
   phase: Phase;
@@ -42,7 +42,7 @@ const num = (v: unknown, lo: number, hi: number, fallback: number) => (typeof v 
 const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback);
 const write = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* storage blocked: play without saving */ } };
 
-export const DEFAULT_SETTINGS: Settings = { master: 0.8, music: 0.6, sfx: 0.9, sensitivity: 1, invertY: false, quality: 'medium', shake: true };
+export const DEFAULT_SETTINGS: Settings = { master: 0.8, music: 0.6, sfx: 0.9, sensitivity: 1, invertY: false, quality: 'medium', shake: true, view: 'third', brightness: 1 };
 
 /** Saved data can be stale or hand-edited, so every field is checked on its own. */
 function loadSettings(): Settings {
@@ -50,6 +50,7 @@ function loadSettings(): Settings {
   return {
     master: num(s.master, 0, 1, d.master), music: num(s.music, 0, 1, d.music), sfx: num(s.sfx, 0, 1, d.sfx), sensitivity: num(s.sensitivity, 0.2, 2.5, d.sensitivity),
     invertY: bool(s.invertY, d.invertY), shake: bool(s.shake, d.shake), quality: s.quality === 'low' || s.quality === 'high' ? s.quality : d.quality,
+    view: s.view === 'first' ? 'first' : d.view, brightness: num(s.brightness, 0.6, 1.8, d.brightness),
   };
 }
 

@@ -163,6 +163,12 @@ export function furnish(b: Builder, g: Builder, w: CollisionWorld) {
   // The one fish he ever caught.
   b.box(19.86, 1.55, 10.6, 0.05, 0.45, 0.95, wood); b.sph(19.78, 1.78, 10.6, 0.13, '#6d8f8a', { sz: 2.2, sx: 0.5 }); b.box(19.78, 1.68, 10.25, 0.03, 0.22, 0.16, '#58766f', { rx: 0.6 });
   b.box(15.5, 0, 13.9, 0.5, 0.4, 0.4, '#8b7347'); b.box(15.5, 0.4, 13.95, 0.4, 0.05, 0.3, '#e4d6b0', { ry: 0.2 }); w.add(15.25, 13.7, 15.75, 14.1, 0.42);
+  // Empties. They stand out of everybody's way, so nothing collides with them.
+  const empty = (x: number, y: number, z: number, c = '#4f3413', fallen = 0) => { const p: [number, number][] = [[0, 0], [0.036, 0], [0.041, 0.008], [0.041, 0.155], [0.034, 0.185], [0.017, 0.215], [0.0145, 0.28], [0.018, 0.283], [0.018, 0.296], [0, 0.29]]; b.lathe(x, y + (fallen ? 0.041 : 0), z, p, c, { seg: 16, m: 'gloss', ...(fallen ? { rz: Math.PI / 2, ry: fallen } : {}) }); };
+  const green = '#24402a';
+  empty(16.78, 0, 12.0); empty(16.86, 0, 12.16, green); empty(16.72, 0, 12.32); empty(16.9, 0, 12.75, '#4f3413', 0.7); empty(18.2, 0, 11.6, green); empty(18.3, 0, 11.74); empty(18.12, 0, 12.7, green, 2.4); empty(18.78, 0.59, 11.95, green); empty(16.75, 0.5, 14.62); empty(16.88, 0.5, 14.7, green); empty(18.25, 0.5, 14.64);
+  empty(19.6, 1.1, 10.04, green); empty(19.62, 1.1, 11.52); empty(15.42, 0.45, 13.92);
+  empty(2.42, 0.43, 12.42); empty(2.3, 0.43, 12.5, green); empty(9.6, 0.8, 10.05); empty(10.95, 0.77, 8.3, green); empty(0.55, 0, 8.3); empty(0.68, 0, 8.36, green); empty(12.3, 0.95, 5.02);
   return { cupboards, pictures };
 }
 

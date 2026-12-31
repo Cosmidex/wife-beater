@@ -1,6 +1,6 @@
 import { saveSettings, useGame, type Settings } from '../store/gameStore';
 
-const KEYS: [string, string][] = [['W A S D', 'Move'], ['Mouse', 'Look around'], ['Shift', 'Run (loud, uses stamina)'], ['C', 'Crouch (silent, harder to see)'], ['E', 'Do chores, open doors, hide'], ['Space', 'Rush a chore, or hold your breath while hiding'], ['Esc', 'Pause']];
+const KEYS: [string, string][] = [['W A S D', 'Move'], ['Mouse', 'Look around'], ['V', 'Switch between first and third person'], ['Shift', 'Run (loud, uses stamina)'], ['C', 'Crouch (silent, harder to see)'], ['E', 'Do chores, open doors, hide'], ['Space', 'Rush a chore, or hold your breath while hiding'], ['Esc', 'Pause']];
 
 export function HowTo() {
   return (
@@ -19,16 +19,17 @@ export function HowTo() {
 
 export function SettingsPanel() {
   const s = useGame((g) => g.settings);
-  const slide = (k: 'master' | 'music' | 'sfx' | 'sensitivity', label: string, min = 0, max = 1) => (
+  const slide = (k: 'master' | 'music' | 'sfx' | 'sensitivity' | 'brightness', label: string, min = 0, max = 1) => (
     <label className="row"><span>{label}</span><input type="range" min={min} max={max} step={0.05} value={s[k]} onChange={(e) => saveSettings({ [k]: +e.target.value })} /><output>{Math.round(s[k] * 100)}%</output></label>
   );
   return (
     <div className="panel">
       <h2>Settings</h2>
-      {slide('master', 'Volume')}{slide('music', 'Music')}{slide('sfx', 'Effects')}{slide('sensitivity', 'Mouse speed', 0.2, 2.5)}
+      {slide('master', 'Volume')}{slide('music', 'Music')}{slide('sfx', 'Effects')}{slide('sensitivity', 'Mouse speed', 0.2, 2.5)}{slide('brightness', 'Brightness', 0.6, 1.8)}
+      <label className="row"><span>View</span><select value={s.view} onChange={(e) => saveSettings({ view: e.target.value as Settings['view'] })}><option value="third">Third person</option><option value="first">First person</option></select></label>
       <label className="row"><span>Graphics</span><select value={s.quality} onChange={(e) => saveSettings({ quality: e.target.value as Settings['quality'] })}><option value="low">Low: no shadows</option><option value="medium">Medium: shadows</option><option value="high">High: shadows and ambient occlusion</option></select></label>
       <label className="row check"><span>Invert mouse Y</span><input type="checkbox" checked={s.invertY} onChange={(e) => saveSettings({ invertY: e.target.checked })} /></label>
-      <label className="row check"><span>Camera shake</span><input type="checkbox" checked={s.shake} onChange={(e) => saveSettings({ shake: e.target.checked })} /></label>
+      <label className="row check"><span>Camera shake and head bob</span><input type="checkbox" checked={s.shake} onChange={(e) => saveSettings({ shake: e.target.checked })} /></label>
     </div>
   );
 }

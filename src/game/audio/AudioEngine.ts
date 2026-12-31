@@ -10,7 +10,7 @@ export class AudioEngine {
   private loop: { kind: string; v: Voice } | null = null;
   private washer: { v: Voice; g: GainNode; pan: StereoPannerNode } | null = null;
   private pad!: { g: GainNode; f: BiquadFilterNode };
-  private next = 0; private beat = 0; private heart = 0;
+  private creaks = 9; private next = 0; private beat = 0; private heart = 0;
   private vol = { master: 0.8, music: 0.6, sfx: 0.9 };
   intensity = 0; chasing = false; playing = false;
 
@@ -73,6 +73,11 @@ export class AudioEngine {
   /** Harold talks in cartoon mumbles; the subtitles carry the meaning. */
   mumble(angry: boolean, vol: number, pan: number) { const n = angry ? 6 : 4; for (let i = 0; i < n; i++) { const f = (angry ? 135 : 92) * (0.85 + Math.random() * 0.4); this.tone(f, 0.13, vol * (angry ? 0.42 : 0.26), { type: 'sawtooth', to: f * (0.8 + Math.random() * 0.35), at: this.now + i * 0.125, lp: angry ? 1150 : 620, pan, attack: 0.02 }); } }
   snore(vol: number, pan: number) { this.tone(58, 1.0, vol * 0.4, { type: 'sawtooth', to: 74, lp: 330, pan, attack: 0.35 }); this.noise(520, 0.75, vol * 0.14, { at: this.now + 1.15, pan, attack: 0.3 }); }
+  hic(vol: number, pan: number) { this.tone(210, 0.09, vol * 0.4, { type: 'sawtooth', to: 520, lp: 1300, pan }); this.noise(900, 0.05, vol * 0.2, { at: this.now + 0.07, pan }); }
+  /** Three swallows and the clink of the bottle coming down. */
+  gulp(vol: number, pan: number) { const c = this.now; for (let i = 0; i < 3; i++) this.tone(230 - i * 18, 0.12, vol * 0.3, { to: 95, at: c + 0.65 + i * 0.24, pan }); this.tone(1900, 0.12, vol * 0.05, { type: 'triangle', at: c + 1.75, pan }); }
+  /** The house settling: a long creak or a knock in the walls. */
+  creak() { const c = this.now, pan = Math.random() * 1.6 - 0.8, f = 70 + Math.random() * 60; if (Math.random() < 0.6) for (let i = 0; i < 9; i++) this.tone(f + i * 5 + Math.random() * 12, 0.11, 0.028, { type: 'sawtooth', lp: 520, at: c + i * (0.07 + Math.random() * 0.05), pan }); else for (let i = 0; i < 2; i++) this.tone(64, 0.2, 0.1, { to: 36, at: c + i * 0.42, pan }); }
   spotted() { for (const f of [311, 330, 466, 494]) this.tone(f, 0.85, 0.14, { type: 'sawtooth', lp: 2400, to: f * 1.06 }); this.tone(62, 0.6, 0.5, { to: 30 }); }
   caught() { const c = this.now; this.tone(900, 0.75, 0.16, { type: 'sine', to: 160, at: c + 0.35 }); this.noise(300, 0.4, 0.5, { type: 'lowpass', at: c + 1.05 }); for (let i = 0; i < 7; i++) this.noise(500, 0.16, 0.16, { at: c + 0.9 + i * 0.09 }); [233, 220, 208, 165].forEach((f, i) => { this.tone(f, i === 3 ? 1.3 : 0.36, 0.2, { type: 'sawtooth', lp: 950, at: c + 2 + i * 0.4, to: i === 3 ? f * 0.9 : f, attack: 0.04 }); }); }
   win() { const c = this.now; [523, 659, 784, 659, 784, 1047].forEach((f, i) => { this.tone(f, 0.4, 0.16, { type: 'triangle', at: c + i * 0.13 }); this.tone(f / 2, 0.4, 0.09, { type: 'square', lp: 900, at: c + i * 0.13 }); }); for (const f of [523, 659, 784, 1047]) this.tone(f, 1.5, 0.1, { type: 'triangle', at: c + 0.85 }); }
@@ -128,6 +133,7 @@ export class AudioEngine {
     const k = this.intensity;
     this.pad.g.gain.setTargetAtTime(0.045 + k * 0.07, c.currentTime, 0.4); this.pad.f.frequency.setTargetAtTime(220 + k * 900, c.currentTime, 0.4);
     if (this.playing && danger > 0.15) { this.heart -= dt; if (this.heart <= 0) { this.heart = 1.15 - danger * 0.68; const v = 0.2 + danger * 0.55; this.tone(60, 0.15, v, { to: 38 }); this.tone(52, 0.17, v * 0.75, { to: 34, at: c.currentTime + 0.17 }); } }
+    if (this.playing && (this.creaks -= dt) <= 0) { this.creaks = 11 + Math.random() * 20; this.creak(); }
     if (this.next < c.currentTime - 0.5) this.next = c.currentTime;
     while (this.next < c.currentTime + 0.15) { this.score(this.next, this.beat++, k); this.next += this.chasing ? 0.148 : 0.29 - k * 0.07; }
   }

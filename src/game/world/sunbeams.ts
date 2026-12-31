@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { OPENINGS } from './layout';
 import { SUN } from './sky';
 
-/** Slanting light and drifting dust inside every window the sun shines through. */
+/** Slanting light and drifting dust inside every window the moon shines through. */
 export function sunbeams() {
   const pos: number[] = [], fade: number[] = [], idx: number[] = [], dust: number[] = [], group = new THREE.Group(), REACH = 5.2;
   let s = 5; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
   for (const o of OPENINGS) {
-    if (o.kind !== 'window' || o.at !== 0) continue; // the sun is in the north-west
+    if (o.kind !== 'window' || o.at !== 0) continue; // the moon is in the north-west
     const at = (a: number, y: number) => (o.wall === 'h' ? new THREE.Vector3(a, y, 0.12) : new THREE.Vector3(0.12, y, a));
     const sheet = (p: THREE.Vector3, q: THREE.Vector3) => { // four corners; `fade` = distance travelled, position across the sheet
       const i = pos.length / 3; for (const [v, e] of [[p, 0], [q, 1]] as const) { const len = Math.min(REACH, v.y / SUN.y), f = v.clone().addScaledVector(SUN, -len); pos.push(...v.toArray(), ...f.toArray()); fade.push(0, e, len / REACH, e); }

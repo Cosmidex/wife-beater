@@ -39,6 +39,11 @@ export class PostFX {
       for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) if (x != 0 || y != 0) c += texture2D(t, vUv + vec2(x, y) * p).rgb * (x * y == 0 ? 2.0 : 1.0); gl_FragColor = vec4(c / 16.0 * 0.85, 1.0); }`, { t: null }, { blending: THREE.AdditiveBlending, transparent: true });
   private out = pass(/* glsl */ `
     varying vec2 vUv; uniform sampler2D tColor, tBloom, tAO, tDepth; uniform mat4 invProj; uniform float useAO, bloom, time, dread;
+    vec3 grade(vec3 g){
+      float l = dot(g, vec3(0.2126, 0.7152, 0.0722)); g = mix(vec3(l), g, 0.66 - dread * 0.18); // washed out
+      g += vec3(-0.012, 0.002, 0.014) * (1.0 - l) * smoothstep(0.0, 0.12, l) + vec3(0.014, 0.004, -0.02) * l; // sick green-blue shadows, tallow lights
+      return mix(g, g * g * (3.0 - 2.0 * g), 0.22);
+    }
     float lin(float d){ vec4 p = invProj * vec4(0.0, 0.0, d * 2.0 - 1.0, 1.0); return -p.z / p.w; }
     void main(){
       vec3 c = texture2D(tColor, vUv).rgb;
@@ -48,14 +53,12 @@ export class PostFX {
         float ao = sum / w; c *= mix(mix(vec3(ao), vec3(1.0), vec3(0.12, 0.03, 0.05)), vec3(1.0), smoothstep(1.2, 4.0, dot(c, vec3(0.33))));
       }
       c += texture2D(tBloom, vUv).rgb * bloom;
-      vec2 q = vUv - 0.5; c *= 1.0 - dot(q, q) * (0.42 + dread * 0.55);
+      vec2 q = vUv - 0.5; c *= 1.0 - dot(q, q) * (1.05 + dread * 0.6);
       gl_FragColor = vec4(c, 1.0);
       #include <tonemapping_fragment>
-      vec3 g = gl_FragColor.rgb; float l = dot(g, vec3(0.2126, 0.7152, 0.0722));
-      g = mix(vec3(l), g, 1.0 - dread * 0.2); g += (vec3(-0.004, 0.0, 0.012) * (1.0 - l) + vec3(0.012, 0.004, -0.012) * l); // cool shadows, warm lights
-      gl_FragColor.rgb = max(g, 0.0);
+      gl_FragColor.rgb = max(grade(clamp(gl_FragColor.rgb, 0.0, 1.0)), 0.0);
       #include <colorspace_fragment>
-      gl_FragColor.rgb += (fract(sin(dot(gl_FragCoord.xy + time * 61.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.014;
+      gl_FragColor.rgb += (fract(sin(dot(gl_FragCoord.xy + time * 61.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.03;
     }`, { tColor: null, tBloom: null, tAO: null, tDepth: null, invProj: new THREE.Matrix4(), useAO: 0, bloom: 0, time: 0, dread: 0 });
   /** 0 to 1: drains colour and closes the vignette while Harold is near. */
   dread = 0;

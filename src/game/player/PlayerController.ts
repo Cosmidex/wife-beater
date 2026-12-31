@@ -34,6 +34,9 @@ export class PlayerController {
     if (this.stamina === 0) this.exhausted = true;
   }
 
+  /** First person: her body always faces where she looks. */
+  first = false;
+
   update(dt: number, input: Input, camYaw: number) {
     let resting = true;
     this.holdingBreath = false; this.running = false;
@@ -61,7 +64,8 @@ export class PlayerController {
       this.world.resolve(this, PLAYER.radius);
       // Use the distance really covered, so she does not moonwalk against walls.
       if (dt > 0) { this.vx = clamp((this.x - ox) / dt, -6, 6); this.vz = clamp((this.z - oz) / dt, -6, 6); }
-      if (moving) this.yaw = dampAngle(this.yaw, Math.atan2(tx, tz), 12, dt);
+      if (this.first) this.yaw = dampAngle(this.yaw, camYaw, 20, dt);
+      else if (moving) this.yaw = dampAngle(this.yaw, Math.atan2(tx, tz), 12, dt);
       if (this.running && this.speed > 1) { resting = false; this.drain(PLAYER.staminaDrain, dt); }
     }
     if (resting) this.stamina = Math.min(100, this.stamina + PLAYER.staminaRegen * dt * (this.speed < 0.2 ? 1.3 : 0.85));
@@ -71,10 +75,12 @@ export class PlayerController {
   /** Places the model and picks a locomotion clip. Returns true when a foot lands. */
   animate(dt: number, t: number, action: Dottie['anim'] | null, busy: number, danger: number): boolean {
     const m = this.model, sp = this.speed;
-    m.speed = sp;
+    // Brushing along a wall makes the real speed flutter; the legs should not.
+    m.speed = sp < 0.05 ? 0 : damp(m.speed, sp, 14, dt); const pace = m.speed;
+    m.first = this.first; m.back = this.first && this.vx * Math.sin(this.yaw) + this.vz * Math.cos(this.yaw) < -0.3;
     const was = Math.floor(this.paces); this.paces += (sp * dt) / (this.running ? 0.92 : this.crouching ? 0.5 : 0.62); this.trod = sp > 0.3 && Math.floor(this.paces) !== was;
     m.fear = damp(m.fear, danger, 6, dt);
-    m.anim = action ?? (this.hidden ? 'hide' : this.crouching ? 'crouch' : sp > 3 ? 'run' : sp > 0.25 ? 'walk' : danger > 0.55 ? 'fear' : 'idle');
+    m.anim = action ?? (this.hidden ? 'hide' : this.crouching ? 'crouch' : pace > 3 ? 'run' : pace > 0.25 ? 'walk' : danger > 0.55 ? 'fear' : 'idle');
     m.rig.root.position.set(this.x, 0, this.z); m.rig.root.rotation.y = this.yaw;
     return m.update(dt, t, busy);
   }
