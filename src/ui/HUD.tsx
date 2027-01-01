@@ -7,12 +7,12 @@ const MOOD: Record<AIState, string> = { idle: 'Passed out', patrol: 'Stumbling',
 
 const Checklist = memo(function Checklist() {
   const chores = useGame((s) => s.chores), room = useGame((s) => s.room), day = useGame((s) => s.day), objective = useGame((s) => s.objective);
-  const done = chores.filter((c) => c.done).length;
+  const done = chores.filter((c) => c.done).length, hunt = useGame((s) => s.role === 'husband');
   return (
     <section className="card" aria-label="Chore checklist">
-      <header><b>{DAYS[day - 1].name}</b><span>{Math.round((done / Math.max(1, chores.length)) * 100)}% done</span></header>
+      <header><b>{DAYS[day - 1].name}</b><span>{hunt ? `${done} seen done` : `${Math.round((done / Math.max(1, chores.length)) * 100)}% done`}</span></header>
       {objective && <p className="objective">{objective}</p>}
-      <ul>{chores.map((c) => <li key={c.id} className={`${c.done ? 'done' : ''} ${c.roomName === room && !c.done ? 'here' : ''}`}><i />{c.label}<em>{c.roomName}</em></li>)}</ul>
+      <ul>{chores.map((c) => <li key={c.id} className={`${c.done ? 'done' : ''} ${c.roomName === room && !c.done ? 'here' : ''} ${c.checked ?? ''}`}><i />{c.label}<em>{c.roomName}</em></li>)}</ul>
     </section>
   );
 });
@@ -36,9 +36,20 @@ function Suspicion() {
   );
 }
 
+/** Playing Harold: what he can hear. */
+function Listening() {
+  const what = useGame((s) => s.sound), v = useGame((s) => s.heard);
+  return (
+    <div className="suspicion listening">
+      <svg viewBox="0 0 120 70" aria-hidden="true"><path className="ear" d="M44 46 C38 40 34 32 36 23 C39 8 62 6 67 21 C71 34 59 38 58 47 C57 58 46 60 42 53 M47 29 C47 19 58 19 57 28" /><path className="ear" d="M80 22 C86 30 86 42 80 50 M92 15 C102 28 102 44 92 57" style={{ opacity: 0.2 + v * 0.8 }} /></svg>
+      <div><span>{what || 'Listening'}</span><div className="bar" role="meter" aria-label="How clearly you hear it" aria-valuenow={Math.round(v * 100)} aria-valuemin={0} aria-valuemax={100}><i style={{ transform: `scaleX(${v})` }} /></div></div>
+    </div>
+  );
+}
+
 function Stamina() {
-  const v = useGame((s) => s.stamina), ex = useGame((s) => s.exhausted), holding = useGame((s) => s.holding);
-  return <div className={`stamina ${ex ? 'out' : ''}`}><span>{ex ? 'Out of breath' : holding ? 'Holding breath' : 'Stamina'}</span><div className="bar" role="meter" aria-label="Stamina" aria-valuenow={v} aria-valuemin={0} aria-valuemax={100}><i style={{ transform: `scaleX(${v / 100})` }} /></div></div>;
+  const v = useGame((s) => s.stamina), ex = useGame((s) => s.exhausted), holding = useGame((s) => s.holding), creeping = useGame((s) => s.creeping);
+  return <div className={`stamina ${ex ? 'out' : ''}`}><span>{ex ? 'Out of breath' : holding ? 'Holding breath' : creeping ? 'Creeping' : 'Stamina'}</span><div className="bar" role="meter" aria-label="Stamina" aria-valuenow={v} aria-valuemin={0} aria-valuemax={100}><i style={{ transform: `scaleX(${v / 100})` }} /></div></div>;
 }
 
 function Prompt() {
@@ -49,8 +60,8 @@ function Prompt() {
 }
 
 function Danger() {
-  const d = useGame((s) => s.danger), st = useGame((s) => s.aiState), hidden = useGame((s) => s.hidden);
-  return <><div className="vignette" style={{ opacity: d }} />{d > 0.2 && st !== 'idle' && !hidden && <div className={`threat ${st}`} style={{ opacity: d }}><i /></div>}{hidden && <div className={`peek ${hidden}`} />}</>;
+  const d = useGame((s) => s.danger), st = useGame((s) => s.aiState), hidden = useGame((s) => s.hidden), heard = useGame((s) => s.heard);
+  return <>{heard > 0 && <div className="threat" style={{ opacity: 0.35 + heard * 0.65 }}><i /></div>}<div className="vignette" style={{ opacity: d }} />{d > 0.2 && st !== 'idle' && !hidden && <div className={`threat ${st}`} style={{ opacity: d }}><i /></div>}{hidden && <div className={`peek ${hidden}`} />}</>;
 }
 const Bark = () => { const b = useGame((s) => s.bark); return b ? <p className="bark" key={b}><b>Harold</b>{b}</p> : null; };
 const Toast = () => { const t = useGame((s) => s.toast); return t ? <p className="toast" key={t} role="status">{t}</p> : null; };
@@ -59,6 +70,7 @@ const RoomName = () => { const r = useGame((s) => s.room); return <span classNam
 const Aim = () => { const on = useGame((s) => s.settings.view === 'first' && !s.hidden && s.working < 0); return on ? <i className="aim" /> : null; };
 const View = () => { const v = useGame((s) => s.settings.view); return <span className="view"><kbd>V</kbd> {v === 'first' ? 'Third person' : 'First person'}</span>; };
 
+const Meter = () => (useGame((s) => s.role) === 'husband' ? <Listening /> : <Suspicion />);
 export const HUD = () => (
-  <div className="hud"><Danger /><Aim /><Checklist /><Timer /><Suspicion /><div className="low"><RoomName /><Stamina /><View /></div><div className="mid"><Toast /><Bark /><Prompt /></div></div>
+  <div className="hud"><Danger /><Aim /><Checklist /><Timer /><Meter /><div className="low"><RoomName /><Stamina /><View /></div><div className="mid"><Toast /><Bark /><Prompt /></div></div>
 );

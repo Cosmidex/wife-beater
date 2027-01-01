@@ -173,7 +173,7 @@ export class House {
       const long = r.id !== 'hall';
       b.cyl(l.x, WALL_H - 0.04, l.z, 0.09, 0.11, 0.04, '#b38a43');
       b.cyl(l.x, long ? 2.42 : 2.6, l.z, 0.012, 0.012, 0.36, '#2a1d18', { seg: 6 });
-      if (long) { shade.lathe(l.x, 2.22, l.z, [[0.325, 0], [0.32, 0.012], [0.24, 0.1], [0.12, 0.21], [0.05, 0.25], [0, 0.255]], r.wallColors[2] === '#dfe6d8' ? '#6f9a92' : '#a8443a', { seg: 40, m: 'paint' }); g.sph(l.x, 2.24, l.z, 0.1, '#ffe2a6'); }
+      if (long) { this.world.add(l.x - 0.3, l.z - 0.3, l.x + 0.3, l.z + 0.3, 2.5, 2.2); /* only the camera ever gets this high */ shade.lathe(l.x, 2.22, l.z, [[0.325, 0], [0.32, 0.012], [0.24, 0.1], [0.12, 0.21], [0.05, 0.25], [0, 0.255]], r.wallColors[2] === '#dfe6d8' ? '#6f9a92' : '#a8443a', { seg: 40, m: 'paint' }); g.sph(l.x, 2.24, l.z, 0.1, '#ffe2a6'); }
       else g.sph(l.x, 2.56, l.z, 0.14, '#ffdc9c', { sy: 0.75 });
     }
   }

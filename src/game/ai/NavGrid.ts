@@ -1,7 +1,19 @@
 import type { CollisionWorld } from '../physics/Collision';
+import type { Door } from '../world/Door';
 import { HOUSE } from '../world/layout';
 
 export type Pt = { x: number; z: number };
+
+/** Does the next stretch of this path go through the door? */
+export function crosses(from: Pt, path: Pt[], q: Door): boolean {
+  let a = from;
+  for (const n of path.slice(0, 3)) {
+    const h = q.def.wall === 'h', u0 = h ? a.z - q.z : a.x - q.x, u1 = h ? n.z - q.z : n.x - q.x;
+    if (u0 * u1 <= 0 && u0 !== u1) { const t = u0 / (u0 - u1), v = h ? a.x + (n.x - a.x) * t - q.x : a.z + (n.z - a.z) * t - q.z; if (Math.abs(v) < q.def.w / 2 + 0.1) return true; }
+    a = n;
+  }
+  return false;
+}
 
 /** Uniform grid + A* + string pulling. Doors count as walkable; the walker opens them. */
 export class NavGrid {
@@ -60,6 +72,22 @@ export class NavGrid {
       if (this.blocked[this.idx(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t)]) return false;
     }
     return true;
+  }
+
+  /** Walking distance in metres from a point to everywhere at once. Ask the result about any (x, z). */
+  distances(x: number, z: number): (x: number, z: number) => number {
+    const { w, h, blocked } = this, d = new Int32Array(w * h).fill(1 << 30), rings: number[][] = [], s = this.nearest(this.idx(x, z));
+    if (s >= 0) { d[s] = 0; rings[0] = [s]; }
+    for (let c = 0; c < rings.length; c++) for (const n of rings[c] ?? []) { // one ring per tenth of a cell: steps cost 10, diagonals 14
+      if (d[n] !== c) continue;
+      const ci = n % w, cj = Math.floor(n / w);
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        const a = ci + di, b = cj + dj, m = b * w + a; if ((!di && !dj) || a < 0 || b < 0 || a >= w || b >= h || blocked[m]) continue;
+        if (di && dj && (blocked[cj * w + a] || blocked[b * w + ci])) continue;
+        const e = c + (di && dj ? 14 : 10); if (e < d[m]) { d[m] = e; (rings[e] ??= []).push(m); }
+      }
+    }
+    return (qx, qz) => { const n = this.nearest(this.idx(qx, qz)); return n < 0 ? 999 : (d[n] * this.cell) / 10; };
   }
 
   path(ax: number, az: number, bx: number, bz: number): Pt[] {

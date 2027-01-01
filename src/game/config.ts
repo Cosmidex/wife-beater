@@ -90,6 +90,51 @@ export const DAYS: DayConfig[] = [
   },
 ];
 
+/** Harold's legs when the player is wearing them. */
+export const HUSBAND = {
+  radius: 0.3,
+  creep: 1,
+  walk: 2.1,
+  run: 3.75,
+  staminaDrain: 17,
+  staminaRegen: 12,
+  /** How far off Dottie can hear him. */
+  noise: { creep: 0.9, walk: 6, run: 12 },
+  /** Seconds to look over a chore, and to go through a hiding place. */
+  inspect: 0.8,
+  search: 1.1,
+  /** Seconds between calls. */
+  call: 11,
+};
+
+/** Dottie's nerves when the computer plays her: one entry per day, weakest first. */
+export interface WifeConfig {
+  twist: string;
+  /** Seconds on the clock, and how many of the day's chores are on her list. */
+  time: number; jobs: number;
+  /** Seconds before she acts on what she saw or heard. */
+  react: number;
+  /** How close he can get, unseen by her but heard, before she drops what she is doing. */
+  nerve: number;
+  /** Seconds of quiet before she climbs out again. */
+  calm: number;
+  /** Chance that she is heard breathing when he walks past her hiding place. */
+  breath: number;
+  /** Chance that she makes a run for it when he searches right next to her. */
+  bolt: number;
+  /** Chance that she shuts a door behind her when she runs. */
+  slam: number;
+}
+export const WIFE: WifeConfig[] = [
+  { twist: 'Dottie is somewhere in the house, working through her list. Listen for her.', time: 140, jobs: 5, react: 0.7, nerve: 4.5, calm: 5, breath: 0.95, bolt: 0.6, slam: 0 },
+  { twist: 'She knows your footsteps now. Creep with C and she will not hear you coming.', time: 130, jobs: 6, react: 0.55, nerve: 5, calm: 6, breath: 0.85, bolt: 0.5, slam: 0.2 },
+  { twist: 'She has started shutting doors behind her.', time: 120, jobs: 6, react: 0.45, nerve: 5.4, calm: 7, breath: 0.7, bolt: 0.4, slam: 0.5 },
+  { twist: 'The power will not last the evening. You have a flashlight. She has the dark.', time: 115, jobs: 7, react: 0.38, nerve: 5.7, calm: 8, breath: 0.55, bolt: 0.35, slam: 0.6 },
+  { twist: 'She has packed a suitcase. When the list is done, she will make for the front door.', time: 110, jobs: 7, react: 0.32, nerve: 6, calm: 8, breath: 0.45, bolt: 0.3, slam: 0.7 },
+];
+/** Once her list is done she only has to stay hidden this long. */
+export const HUNT_STRETCH = 30;
+
 /** Once every chore is done the remaining clock is cut down to this. */
 export const FINAL_STRETCH = 20;
 

@@ -1,8 +1,16 @@
 import * as THREE from 'three';
 import { clamp, damp, dampAngle, angleDiff } from '../config';
 import type { CollisionWorld } from '../physics/Collision';
-import type { PlayerController } from '../player/PlayerController';
-import { HOUSE } from '../world/layout';
+import { HOUSE, type HideSpot } from '../world/layout';
+
+/** Whoever the camera rides with. */
+export interface Subject {
+  x: number; z: number; yaw: number; readonly speed: number; running: boolean; crouching: boolean;
+  hidden: HideSpot | null; anchor: { x: number; z: number; yaw: number } | null;
+  /** Metres taller than Dottie. */
+  readonly tall?: number;
+  readonly model: { rig: { root: THREE.Object3D; headless: { value: number } }; eye(v: THREE.Vector3): THREE.Vector3; toolTip(v: THREE.Vector3): THREE.Vector3 };
+}
 
 const PIVOT = 1.42, DIST = 2.7, SHOULDER = 0.42;
 
@@ -26,7 +34,7 @@ export class CameraController {
 
   constructor(readonly cam: THREE.PerspectiveCamera, private world: CollisionWorld) {}
 
-  snap(p: PlayerController) { this.yaw = p.yaw; this.pitch = 0.22; this.dist = DIST; this.height = PIVOT; this.blend = 1; this.wasHidden = false; this.wasFirst = this.first; this.glance = 0; this.rel.set(Math.sin(p.yaw) * 0.08, 1.45, Math.cos(p.yaw) * 0.08); p.model.rig.headless.value = 0; }
+  snap(p: Subject) { this.yaw = p.yaw; this.pitch = 0.22; this.dist = DIST; this.height = PIVOT + (p.tall ?? 0); this.blend = 1; this.wasHidden = false; this.wasFirst = this.first; this.glance = 0; this.rel.set(Math.sin(p.yaw) * 0.08, 1.45 + (p.tall ?? 0), Math.cos(p.yaw) * 0.08); p.model.rig.headless.value = 0; }
   /** Turns the first-person view to the job in hand, until the player looks away. */
   attend() { this.glance = 1.1; }
 
@@ -35,7 +43,7 @@ export class CameraController {
     else { this.yaw -= dx; this.pitch = clamp(this.pitch + dy, this.first ? -1.25 : -0.55, this.first ? 1.3 : 1.05); if (Math.abs(dx) + Math.abs(dy) > 0.004) this.glance = 0; }
   }
 
-  follow(dt: number, t: number, p: PlayerController) {
+  follow(dt: number, t: number, p: Subject) {
     const spot = p.hidden;
     if (!!spot !== this.wasHidden) {
       this.wasHidden = !!spot; this.blend = 0;
@@ -62,7 +70,7 @@ export class CameraController {
     } else {
       // With her back to a wall the camera rises so it looks over her instead of into her hair.
       const cramped = clamp((2.1 - this.dist) / 1.2, 0, 1) * 0.42;
-      this.height = damp(this.height, (p.crouching ? 0.98 : PIVOT) + cramped, 9, dt);
+      this.height = damp(this.height, (p.crouching ? 0.98 : PIVOT) + (p.tall ?? 0) + cramped, 9, dt);
       const s = Math.sin(this.yaw), c = Math.cos(this.yaw), h = this.height;
       const side = SHOULDER * this.world.cast(p.x, h, p.z, p.x - c * SHOULDER, h, p.z + s * SHOULDER, 0.12);
       const px = p.x - c * side, pz = p.z + s * side, cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
@@ -105,11 +113,18 @@ export class CameraController {
     this.zoom(54, 3, dt); this.apply(t);
   }
   /** Direction with the most room for a camera around this point. */
-  bestAngle(x: number, z: number, dist: number, prefer: number, from = 1.1, to = 1.7) {
-    let best = prefer, score = -1;
+  /** The roomiest angle on a spot near `prefer`. With `keep`, `man` must not stand in front of `her` or fill the lens. */
+  bestAngle(x: number, z: number, dist: number, prefer: number, from = 1.1, to = 1.7, keep?: { her: { x: number; z: number }; man: { x: number; z: number } }) {
+    let best = prefer, score = -Infinity;
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2, f = this.world.cast(x, from, z, x - Math.sin(a) * dist, to, z - Math.cos(a) * dist, 0.15);
-      const s = f - Math.abs(angleDiff(a, prefer)) * 0.08;
+      let s = f - Math.abs(angleDiff(a, prefer)) * 0.08;
+      if (keep) {
+        const { her, man } = keep, cx = x - Math.sin(a) * dist * f, cz = z - Math.cos(a) * dist * f, lx = her.x - cx, lz = her.z - cz;
+        const k = Math.min(1, Math.max(0, ((man.x - cx) * lx + (man.z - cz) * lz) / (lx * lx + lz * lz || 1)));
+        const off = Math.hypot(cx + lx * k - man.x, cz + lz * k - man.z), near = Math.hypot(cx - man.x, cz - man.z);
+        s -= Math.max(0, 0.55 - off) * 1.6 + Math.max(0, 1.1 - near);
+      }
       if (s > score) { score = s; best = a; }
     }
     return best;

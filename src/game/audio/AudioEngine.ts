@@ -10,6 +10,8 @@ export class AudioEngine {
   private loop: { kind: string; v: Voice } | null = null;
   private washer: { v: Voice; g: GainNode; pan: StereoPannerNode } | null = null;
   private pad!: { g: GainNode; f: BiquadFilterNode };
+  /** Chore sounds pass through here, so they can come from across the house. */
+  private job!: { g: GainNode; p: StereoPannerNode };
   private creaks = 9; private next = 0; private beat = 0; private heart = 0;
   private vol = { master: 0.8, music: 0.6, sfx: 0.9 };
   intensity = 0; chasing = false; playing = false;
@@ -25,6 +27,7 @@ export class AudioEngine {
     this.noiseBuf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
     const d = this.noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     this.volumes(this.vol);
+    this.job = { g: c.createGain(), p: c.createStereoPanner() }; this.job.g.connect(this.job.p); this.job.p.connect(this.sfx);
     const g = c.createGain(), f = c.createBiquadFilter(); g.gain.value = 0.05; f.type = 'lowpass'; f.frequency.value = 260;
     for (const [hz, det] of [[55, -6], [55, 7], [82.4, 0], [130.8, 5]]) { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz; o.detune.value = det; o.connect(f); o.start(); }
     f.connect(g); g.connect(this.music); this.pad = { g, f }; this.next = c.currentTime + 0.1;
@@ -61,14 +64,14 @@ export class AudioEngine {
   private get now() { return this.ctx?.currentTime ?? 0; }
 
   // ------------------------------------------------------------- one-shots
-  step(kind: 'walk' | 'run' | 'crouch', tiled: boolean) { const v = kind === 'run' ? 0.3 : kind === 'walk' ? 0.13 : 0.03; this.noise(tiled ? 1500 : 480, 0.07, v, { q: 0.8 }); this.tone(tiled ? 190 : 105, 0.07, v * 0.7, { to: 60 }); }
+  step(kind: 'walk' | 'run' | 'crouch', tiled: boolean, vol = 1, pan = 0) { const v = (kind === 'run' ? 0.3 : kind === 'walk' ? 0.13 : 0.03) * vol; if (v < 0.004) return; this.noise(tiled ? 1500 : 480, 0.07, v, { q: 0.8, pan }); this.tone(tiled ? 190 : 105, 0.07, v * 0.7, { to: 60, pan }); }
   haroldStep(vol: number, pan: number, fast: boolean) { if (vol < 0.01) return; this.tone(fast ? 82 : 68, 0.2, vol * 1.1, { to: 34, pan }); this.noise(170, 0.12, vol * 0.8, { type: 'lowpass', pan }); this.noise(2600, 0.03, vol * 0.1, { pan }); }
   door(open: boolean, vol = 1, pan = 0) { const c = this.now; for (let i = 0; i < 5; i++) this.tone(290 + i * (open ? 38 : -22) + Math.random() * 30, 0.09, 0.035 * vol, { type: 'sawtooth', at: c + i * 0.055, lp: 1100, pan }); if (!open) { this.tone(95, 0.16, 0.4 * vol, { to: 42, at: c + 0.26, pan }); this.noise(420, 0.09, 0.3 * vol, { at: c + 0.26, pan }); } else this.noise(2200, 0.03, 0.12 * vol, { at: c, pan }); }
   squeak(vol = 1, pan = 0) { this.tone(610, 0.24, 0.1 * vol, { type: 'sawtooth', to: 930, lp: 2400, pan }); this.tone(415, 0.28, 0.07 * vol, { type: 'square', to: 560, lp: 1500, pan }); }
   click() { this.tone(520, 0.06, 0.12, { type: 'triangle', to: 700 }); }
   chore() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.3, 0.13, { type: 'triangle', at: this.now + i * 0.07 })); }
-  hide() { this.noise(700, 0.3, 0.16, { to: 240 }); this.tone(130, 0.12, 0.2, { to: 70, at: this.now + 0.2 }); }
-  gasp() { this.noise(1500, 0.32, 0.22, { to: 3200, q: 2, attack: 0.15 }); }
+  hide(vol = 1, pan = 0) { this.noise(700, 0.3, 0.16 * vol, { to: 240, pan }); this.tone(130, 0.12, 0.2 * vol, { to: 70, at: this.now + 0.2, pan }); }
+  gasp(vol = 1, pan = 0) { this.noise(1500, 0.32, 0.22 * vol, { to: 3200, q: 2, attack: 0.15, pan }); }
   power(off: boolean) { this.tone(off ? 220 : 60, 0.6, 0.25, { type: 'sawtooth', to: off ? 28 : 120, lp: 700 }); this.noise(3000, 0.06, 0.3); }
   /** Harold talks in cartoon mumbles; the subtitles carry the meaning. */
   mumble(angry: boolean, vol: number, pan: number) { const n = angry ? 6 : 4; for (let i = 0; i < n; i++) { const f = (angry ? 135 : 92) * (0.85 + Math.random() * 0.4); this.tone(f, 0.13, vol * (angry ? 0.42 : 0.26), { type: 'sawtooth', to: f * (0.8 + Math.random() * 0.35), at: this.now + i * 0.125, lp: angry ? 1150 : 620, pan, attack: 0.02 }); } }
@@ -88,6 +91,8 @@ export class AudioEngine {
   thunder() { this.noise(110, 2.4, 0.6, { type: 'lowpass', to: 45, attack: 0.06 }); }
 
   // ------------------------------------------------------------- loops
+  /** Where the chore sounds come from, as heard by the player. */
+  place(vol: number, pan: number) { if (!this.ctx) return; const t = this.ctx.currentTime; this.job.g.gain.setTargetAtTime(vol, t, 0.08); this.job.p.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, 0.08); }
   /** Continuous sound for the chore in progress. */
   work(kind: LoopSound | null, rush = false) {
     const key = kind && kind !== 'none' ? kind + rush : '';
@@ -96,15 +101,15 @@ export class AudioEngine {
     if (!key || !this.ctx) return;
     const m = rush ? 1.6 : 1;
     const layer: Record<Exclude<LoopSound, 'none'>, () => Voice> = {
-      water: () => this.bed(1900, 0.09, 0.6, 9 * m), broom: () => this.bed(2500, 0.17, 0.9, 1.05 * m), mop: () => this.bed(650, 0.2, 0.9, 1.05 * m), cloth: () => this.bed(1300, 0.07, 0.9, 1.8 * m), squeak: () => this.bed(3000, 0.03, 0.8, 2 * m), sizzle: () => this.bed(5200, 0.08, 0.35, 13), vacuum: () => this.motor(118 * (rush ? 1.18 : 1), 0.12, 1700, 0.13), steam: () => this.bed(3900, 0.08, 0.95, 0.8 * m), clink: () => this.bed(900, 0.03, 0.9, 1.5 * m),
+      water: () => this.bed(1900, 0.09, 0.6, 9 * m), broom: () => this.bed(2500, 0.17, 0.9, 1.05 * m), mop: () => this.bed(650, 0.2, 0.9, 1.05 * m), cloth: () => this.bed(1300, 0.07, 0.9, 1.8 * m), squeak: () => this.bed(3000, 0.03, 0.8, 2 * m), sizzle: () => this.bed(5200, 0.08, 0.35, 13), vacuum: () => this.motor(118 * (rush ? 1.18 : 1), 0.12, 1700, 0.13, this.job.g), steam: () => this.bed(3900, 0.08, 0.95, 0.8 * m), clink: () => this.bed(900, 0.03, 0.9, 1.5 * m),
     };
     const v = layer[kind as 'water'](); let alive = true;
     const accent = () => {
       if (!alive) return;
       if (this.ctx?.state !== 'running') { setTimeout(accent, 300); return; }
-      if (kind === 'water' || kind === 'clink' || kind === 'sizzle') this.tone(1500 + Math.random() * 1700, 0.16, 0.05, { type: 'triangle' });
-      if (kind === 'squeak') this.tone(1100 + Math.random() * 400, 0.17, 0.055, { to: 1900 });
-      if (kind === 'steam') this.noise(5200, 0.4, 0.09, { attack: 0.08 });
+      if (kind === 'water' || kind === 'clink' || kind === 'sizzle') this.tone(1500 + Math.random() * 1700, 0.16, 0.05, { type: 'triangle', out: this.job.g });
+      if (kind === 'squeak') this.tone(1100 + Math.random() * 400, 0.17, 0.055, { to: 1900, out: this.job.g });
+      if (kind === 'steam') this.noise(5200, 0.4, 0.09, { attack: 0.08, out: this.job.g });
       setTimeout(accent, (kind === 'squeak' ? 330 : 420 + Math.random() * 420) / m);
     };
     accent();
@@ -114,7 +119,7 @@ export class AudioEngine {
   private bed(hz: number, vol: number, depth: number, rate: number): Voice {
     const c = this.ctx!, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), l = c.createOscillator(), lg = c.createGain();
     s.buffer = this.noiseBuf; s.loop = true; f.type = 'bandpass'; f.frequency.value = hz; f.Q.value = 0.7; g.gain.value = vol * (1 - depth / 2); l.frequency.value = rate; lg.gain.value = (vol * depth) / 2;
-    l.connect(lg); lg.connect(g.gain); s.connect(f); f.connect(g); g.connect(this.sfx); s.start(); l.start();
+    l.connect(lg); lg.connect(g.gain); s.connect(f); f.connect(g); g.connect(this.job.g); s.start(); l.start();
     return { stop: () => { g.gain.cancelScheduledValues(c.currentTime); lg.gain.value = 0; g.gain.setTargetAtTime(0, c.currentTime, 0.05); s.stop(c.currentTime + 0.4); l.stop(c.currentTime + 0.4); } };
   }
   private motor(hz: number, vol: number, lp: number, hiss: number, out: AudioNode = this.sfx): Voice {

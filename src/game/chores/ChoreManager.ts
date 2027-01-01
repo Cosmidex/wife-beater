@@ -56,6 +56,9 @@ export class ChoreManager {
     return finished;
   }
 
+  /** Overrides which chores are flagged: Harold has to go and look. */
+  mark(shown: (id: ChoreId) => boolean) { for (const id of this.today) this.markers[id].visible = shown(id); }
+
   /** Friday's muddy boots: undo one finished floor job in the room Harold is standing in. */
   muddy(room: RoomId): ChoreDef | null {
     const id = this.today.find((i) => FLOOR_JOBS.includes(i) && this.isDone(i) && CHORES[i].room === room);

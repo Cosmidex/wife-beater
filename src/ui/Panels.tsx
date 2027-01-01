@@ -2,7 +2,25 @@ import { saveSettings, useGame, type Settings } from '../store/gameStore';
 
 const KEYS: [string, string][] = [['W A S D', 'Move'], ['Mouse', 'Look around'], ['V', 'Switch between first and third person'], ['Shift', 'Run (loud, uses stamina)'], ['C', 'Crouch (silent, harder to see)'], ['E', 'Do chores, open doors, hide'], ['Space', 'Rush a chore, or hold your breath while hiding'], ['Esc', 'Pause']];
 
+const HUNT_KEYS: [string, string][] = [['W A S D', 'Move'], ['Mouse', 'Look around'], ['V', 'Switch between first and third person'], ['Shift', 'Run (she hears it). Closed doors fly open'], ['C', 'Creep (she does not hear you)'], ['E', 'Check a chore, search a hiding place, use doors'], ['Space', 'Call her name'], ['Esc', 'Pause']];
+
+function HowToHunt() {
+  return (
+    <div className="panel">
+      <h2>How to play Harold</h2>
+      <dl className="keys">{HUNT_KEYS.map(([k, v]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl>
+      <ul className="tips">
+        <li>Find Dottie before she finishes her list and the clock runs out. On Friday she leaves by the front door.</li>
+        <li>You do not know what she has done until you look. A chore done just now tells you which way she went. One left undone will bring her back.</li>
+        <li>The arrow points at whatever you can hear. Chores, running and doors all carry.</li>
+        <li>She runs faster than you but tires sooner, and hides as soon as she is out of sight. Calling her name may make her gasp, but it also tells her where you are.</li>
+      </ul>
+    </div>
+  );
+}
+
 export function HowTo() {
+  const role = useGame((s) => s.role); if (role === 'husband') return <HowToHunt />;
   return (
     <div className="panel">
       <h2>How to play</h2>

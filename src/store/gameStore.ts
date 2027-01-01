@@ -4,13 +4,19 @@ import { DAYS, type ChoreId, type RoomId } from '../game/config';
 export type Phase = 'menu' | 'intro' | 'playing' | 'paused' | 'caught' | 'gameover' | 'dayComplete' | 'victory';
 export type AIState = 'idle' | 'patrol' | 'investigate' | 'suspicious' | 'chase' | 'attack';
 
-export interface ChoreView { id: ChoreId; label: string; room: RoomId; roomName: string; done: boolean }
+/** Who the player is. */
+export type Role = 'wife' | 'husband';
+/** `checked` is only there when playing Harold: what he found when he last looked. */
+export interface ChoreView { id: ChoreId; label: string; room: RoomId; roomName: string; done: boolean; checked?: 'unknown' | 'undone' | 'done' }
 export interface Settings { master: number; music: number; sfx: number; sensitivity: number; invertY: boolean; quality: 'low' | 'medium' | 'high'; shake: boolean; view: 'third' | 'first'; brightness: number }
 
 export interface GameState {
   phase: Phase;
+  role: Role;
   day: number;
   unlocked: number;
+  /** Days open to Harold. */
+  hunts: number;
   score: number;
   dayScore: number;
   timeBonus: number;
@@ -34,6 +40,8 @@ export interface GameState {
   bark: string;
   toast: string;
   objective: string;
+  /** Playing Harold: what he can hear, how clearly (0..1), and whether he is creeping. */
+  sound: string; heard: number; creeping: boolean;
   settings: Settings;
 }
 
@@ -57,10 +65,10 @@ function loadSettings(): Settings {
 }
 
 export const useGame = create<GameState>(() => ({
-  phase: 'menu', day: 1, unlocked: Math.floor(num(read('hstd.progress').unlocked, 1, DAYS.length, 1)),
+  phase: 'menu', role: 'wife', day: 1, unlocked: Math.floor(num(read('hstd.progress').unlocked, 1, DAYS.length, 1)), hunts: Math.floor(num(read('hstd.progress').hunts, 1, DAYS.length, 1)),
   score: 0, dayScore: 0, timeBonus: 0, gameOverReason: '', hurt: false, chores: [], timeLeft: 0, stamina: 100, exhausted: false,
   suspicion: 0, aiState: 'idle', danger: 0, room: '', prompt: '', hint: '', working: -1, hidden: '',
-  inspecting: false, holding: false, bark: '', toast: '', objective: '',
+  inspecting: false, holding: false, bark: '', toast: '', objective: '', sound: '', heard: 0, creeping: false,
   settings: loadSettings(),
 }));
 
@@ -74,8 +82,8 @@ export function saveSettings(p: Partial<Settings>) {
   useGame.setState({ settings });
   write('hstd.settings', settings);
 }
-export function unlock(day: number) {
-  const unlocked = Math.max(useGame.getState().unlocked, day);
-  useGame.setState({ unlocked });
-  write('hstd.progress', { unlocked });
+export function unlock(day: number, role: Role) {
+  const s = useGame.getState(), unlocked = role === 'wife' ? Math.max(s.unlocked, day) : s.unlocked, hunts = role === 'husband' ? Math.max(s.hunts, day) : s.hunts;
+  useGame.setState({ unlocked, hunts });
+  write('hstd.progress', { unlocked, hunts });
 }

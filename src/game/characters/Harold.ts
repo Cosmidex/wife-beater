@@ -19,6 +19,8 @@ export class Harold {
   talk = 0;
   /** Out of breath after a sprint. */
   puffing = false;
+  /** How unsteady he is. Less when the player looks through his eyes. */
+  tipsy = 1;
   /** Called when he hiccups. */
   onHic: () => void = () => {};
   private hic = 4; private jolt = 0; private sway = 0;
@@ -54,6 +56,8 @@ export class Harold {
     r.play({ sit: 1 }); r.update(0, 100);
   }
 
+  /** World position of a point between his eyes, clear of his nose. */
+  eye(v: THREE.Vector3) { const y = this.rig.root.rotation.y; this.rig.bone('head').getWorldPosition(v); v.x += Math.sin(y) * 0.12; v.z += Math.cos(y) * 0.12; v.y += 0.15; return v; }
   setMark(m: '' | '!' | '?' | 'z') { if (m !== this.shown) { this.shown = m; this.pop = 0; } for (const k in this.mark) this.mark[k as '!'].visible = k === m; }
   setTorch(on: boolean) {
     this.flashlight.shadow.autoUpdate = on; this.torch.visible = this.beam.visible = on; this.flashlight.intensity = on ? 46 : 0; }
@@ -61,7 +65,7 @@ export class Harold {
   update(dt: number, t: number): boolean {
     const r = this.rig, a = this.anim, sp = this.speed, stride = STRIDE[a]; let stepped = false;
     // Unsteady on his feet: the whole of him drifts and tips. Where he really stands does not change.
-    const loose = a === 'sit' || a === 'check' || a === 'strike' ? 0 : a === 'chase' || a === 'gasp' || a === 'tantrum' ? 0.45 : 1; this.sway = damp(this.sway, loose, 4, dt);
+    const loose = a === 'sit' || a === 'check' || a === 'strike' ? 0 : a === 'chase' || a === 'gasp' || a === 'tantrum' ? 0.45 : 1; this.sway = damp(this.sway, loose * this.tipsy, 4, dt);
     r.model.position.x = this.sway * 0.06 * Math.sin(t * 1.13); r.model.rotation.set(this.sway * 0.03 * Math.sin(t * 0.83 + 1), this.sway * 0.09 * Math.sin(t * 0.71), this.sway * 0.05 * Math.sin(t * 1.13 + 0.6));
     if (stride) {
       if (sp < 0.15) r.play({ idle: 1 }); else r.play({ [a]: 1 }, sp / stride, true);

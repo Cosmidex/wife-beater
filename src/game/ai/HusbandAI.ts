@@ -4,7 +4,7 @@ import type { CollisionWorld } from '../physics/Collision';
 import type { Door } from '../world/Door';
 import { HIDE_SPOTS, RECLINER, ROOMS, roomAt, roomById, type HideSpot } from '../world/layout';
 import type { HaroldAnim } from '../characters/Harold';
-import type { NavGrid, Pt } from './NavGrid';
+import { crosses, type NavGrid, type Pt } from './NavGrid';
 
 /** Where he plants himself to look inside: a step back, so the peeking camera sees his face. */
 const peer = (s: HideSpot, kind: 'look' | 'check' = 'check') => ({ x: s.stand[0] + Math.sin(s.yaw) * 0.4, z: s.stand[1] + Math.cos(s.yaw) * 0.4, kind, spot: s });
@@ -62,6 +62,8 @@ export class HusbandAI {
   /** Seconds of sprinting since his last breather. */
   private winded = 0;
   rng: () => number = Math.random;
+  /** The player is driving: the senses and the state machine are switched off. */
+  driven = false;
 
   constructor(private world: CollisionWorld, private nav: NavGrid, private doors: Door[], private on: AIEvents) {}
 
@@ -87,7 +89,7 @@ export class HusbandAI {
   }
 
   hear(x: number, z: number, radius: number, repeat = false) {
-    if (this.state === 'chase' || this.state === 'attack' || radius <= 0) return;
+    if (this.driven || this.state === 'chase' || this.state === 'attack' || radius <= 0) return;
     const d = dist2D(x, z, this.x, this.z);
     let r = radius * this.cfg.hearing;
     if (roomAt(x, z) !== roomAt(this.x, this.z)) r *= 0.85;
@@ -124,7 +126,7 @@ export class HusbandAI {
     this.yaw = dampAngle(this.yaw, want, this.state === 'chase' ? 11 : 7, dt);
     let target = max * (off > 1.2 ? 0.35 : 1);
     const door = this.doors.find((q) => dist2D(q.x, q.z, this.x, this.z) < 1.05 && q.amount < 0.7);
-    if (door && this.crosses(door)) {
+    if (door && crosses(this, this.path, door)) {
       // Shutting a door in his face buys time: he has to find the handle first.
       if (!door.open && (this.fumble += dt) > (this.state === 'chase' ? 0.8 : 0.3)) { door.set(true); this.fumble = 0; this.on.door(door); }
       if (door.amount < 0.55) target = 0;
@@ -134,16 +136,6 @@ export class HusbandAI {
     if (d > 1e-4) { this.x += (dx / d) * step; this.z += (dz / d) * step; }
     if (d - step < 0.08) this.path.shift();
     return !this.path.length;
-  }
-  /** Does the next leg of the path go through this door? */
-  private crosses(q: Door) {
-    let a: Pt = this;
-    for (const n of this.path.slice(0, 3)) {
-      const h = q.def.wall === 'h', u0 = h ? a.z - q.z : a.x - q.x, u1 = h ? n.z - q.z : n.x - q.x;
-      if (u0 * u1 <= 0 && u0 !== u1) { const t = u0 / (u0 - u1), v = h ? a.x + (n.x - a.x) * t - q.x : a.z + (n.z - a.z) * t - q.z; if (Math.abs(v) < q.def.w / 2 + 0.1) return true; }
-      a = n;
-    }
-    return false;
   }
   private stand(dt: number) { this.slide(dt, 0); }
   private slide(dt: number, to: 0 | 1) {
