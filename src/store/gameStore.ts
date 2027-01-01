@@ -15,6 +15,8 @@ export interface GameState {
   dayScore: number;
   timeBonus: number;
   gameOverReason: string;
+  /** The day ended with Harold catching her. */
+  hurt: boolean;
   chores: ChoreView[];
   timeLeft: number;
   stamina: number;
@@ -56,7 +58,7 @@ function loadSettings(): Settings {
 
 export const useGame = create<GameState>(() => ({
   phase: 'menu', day: 1, unlocked: Math.floor(num(read('hstd.progress').unlocked, 1, DAYS.length, 1)),
-  score: 0, dayScore: 0, timeBonus: 0, gameOverReason: '', chores: [], timeLeft: 0, stamina: 100, exhausted: false,
+  score: 0, dayScore: 0, timeBonus: 0, gameOverReason: '', hurt: false, chores: [], timeLeft: 0, stamina: 100, exhausted: false,
   suspicion: 0, aiState: 'idle', danger: 0, room: '', prompt: '', hint: '', working: -1, hidden: '',
   inspecting: false, holding: false, bark: '', toast: '', objective: '',
   settings: loadSettings(),

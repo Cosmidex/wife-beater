@@ -11,7 +11,7 @@ EYE = V(.0605, 1.437, .11)
 c.bone('bun', (0, 1.44, -.13), (0, 1.36, -.2), 'head'); c.bone('jaw', (0, 1.36, .05), (0, 1.33, .13), 'head')
 for sd, sg in (('L', 1), ('R', -1)):
     sh = V(sg * .135, 1.135, -.005); el = sh + AD[sg] * .235; wr = el + AD[sg] * .215
-    c.bone('clav_' + sd, (sg * .03, 1.14, 0), sh, 'chest'); c.bone('upper_' + sd, sh, el, 'clav_' + sd); c.bone('fore_' + sd, el, wr, 'upper_' + sd); c.bone('hand_' + sd, wr, wr + AD[sg] * .08, 'fore_' + sd); c.bone('fingers_' + sd, wr + AD[sg] * .085, wr + AD[sg] * .16, 'hand_' + sd)
+    c.bone('clav_' + sd, (sg * .03, 1.14, 0), sh, 'chest'); c.bone('delt_' + sd, sh, sh + AD[sg] * .06, 'clav_' + sd); c.bone('upper_' + sd, sh, el, 'clav_' + sd); c.bone('fore_' + sd, el, wr, 'upper_' + sd); c.bone('hand_' + sd, wr, wr + AD[sg] * .08, 'fore_' + sd); c.bone('fingers_' + sd, wr + AD[sg] * .085, wr + AD[sg] * .16, 'hand_' + sd)
     c.bone('thigh_' + sd, (sg * .075, .83, 0), (sg * .075, .455, .004), 'hips'); c.bone('shin_' + sd, (sg * .075, .455, .004), (sg * .075, .085, -.015), 'thigh_' + sd); c.bone('foot_' + sd, (sg * .075, .085, -.015), (sg * .075, .03, .085), 'shin_' + sd); c.bone('toe_' + sd, (sg * .075, .03, .085), (sg * .075, .025, .14), 'foot_' + sd)
     e = EYE * V(sg, 1, 1)
     for n in ('eye_', 'lid_'): c.bone(n + sd, e, e + V(0, 0, .06), 'head')
@@ -22,7 +22,10 @@ for k in range(NS):
 c.rest(); c.grip = (.085, .03); c.ball, c.heel = .085, .05; c.headdrop = .034
 
 # ------------------------------------------------ weights
-spine = lambda p: chain(p, [(0, .86, 0), (0, .95, 0), (0, 1.04, 0), (0, 1.2, 0)], ['hips', 'spine', 'chest'], [0, .05, .06])
+def spine(p):  # the top corners of the bodice ride on the collarbones
+    w = chain(p, [(0, .86, 0), (0, .95, 0), (0, 1.04, 0), (0, 1.2, 0)], ['hips', 'spine', 'chest'], [0, .05, .06])
+    for sd, sg in (('L', 1), ('R', -1)): w = mix(w, {'clav_' + sd: np.ones(len(p))}, sstep(.045, .125, p[:, 0] * sg) * sstep(1.03, 1.14, p[:, 1]) * .9)
+    return w
 neck = lambda p: chain(p, [(0, 1.05, 0), (0, 1.2, -.01), (0, 1.285, .0), (0, 1.6, 0)], ['chest', 'neck', 'head'], [0, .035, .035])
 def armw(sd):
     J = c.J; return lambda p: chain(p, [J['clav_' + sd], J['upper_' + sd], J['fore_' + sd], J['hand_' + sd], J['fingers_' + sd], c.bones['fingers_' + sd][1]], ['clav_' + sd, 'upper_' + sd, 'fore_' + sd, 'hand_' + sd, 'hand_' + sd], [0, .05, .045, .025, .02])
@@ -101,7 +104,7 @@ for s in (1, -1): c.part('ear', ellipsoid((s * .163, 1.352, .008), .0125), 'eye'
 # ------------------------------------------------ dress
 BOD = [(.925, .1, .083), (.95, .099, .082), (1.0, .113, .094), (1.06, .132, .112, 0, .008), (1.1, .134, .11, 0, .006), (1.14, .132, .088), (1.17, .1, .068, 0, -.008), (1.19, .062, .054, 0, -.01)]
 def dress_uv(g, sx, sy): g.uv = np.c_[g.uv[:, 0] * sx, (g.v[:, 1]) * sy]; return g
-c.part('bodice', dress_uv(lathe(interp_profile(BOD, 26), 48), 8, 9), 'dress', DRESS, spine)
+c.part('bodice', dress_uv(lathe(interp_profile(BOD, 26), 48), 8, 9), 'dress', DRESS, spine, ao=.4)
 SKP = [(.94, .1, .084), (.915, .116, .1), (.85, .165, .148), (.75, .213, .197), (.62, .262, .248), (.5, .3, .287), (.44, .315, .303)]
 def folds(n, amp, ph=0):
     def f(a, t, P): t = np.clip((.94 - P[..., 1]) / .5, 0, 1); k = 1 + amp * t ** .8 * (np.cos(a * n + ph + np.sin(a * 2) * .7) + .35 * np.cos(a * n * 2 + 1)); Q = P.copy(); Q[..., 0] *= k; Q[..., 2] *= k; return Q
@@ -112,9 +115,9 @@ PET = [(.8, .16, .15), (.6, .235, .222), (.47, .285, .272), (.408, .305, .292)];
 c.part('collar', join(*[lathe(interp_profile([(1.196, .056, .05, 0, -.008), (1.192, .075, .066, 0, -.004), (1.17, .108, .085, 0, .0), (1.158, .115, .094, 0, .002), (1.154, .11, .09, 0, .002)], 10), 26, a, b) for a, b in ((.1, 2.9), (-2.9, -.1))]), 'fabric', WHITE, spine)
 c.part('brooch', ellipsoid((0, 1.168, .083), (.013, .015, .008)), 'rubber', RED, spine, ao=0)
 for sd, sg in (('L', 1), ('R', -1)):
-    J = c.J['upper_' + sd]; d = AD[sg]; pr = [(-.03, .03), (-.015, .062), (.02, .083), (.06, .083), (.095, .066), (.11, .053), (.12, .055), (.125, .049)]
-    g = lathe(interp_profile([(-y, r, r) for y, r in pr], 22), 40, warp=lambda a, t, P: P * np.stack([1 + .045 * np.cos(a * 9 + 0 * t), np.ones_like(a * t), 1 + .045 * np.cos(a * 9 + 0 * t)], -1)); B = basis(-d, FWD) @ basis(UP, FWD).T; g = place(g, B, J + d * .0); g.uv = np.c_[g.uv[:, 0] * 5, g.uv[:, 1] * 9]
-    c.part('sleeve', g, 'dress', DRESS, lambda p, sd=sd: mix({'clav_' + sd: np.ones(len(p))}, {'upper_' + sd: np.ones(len(p))}, sstep(-.06, .05, (p - c.J['upper_' + sd]) @ AD[1 if sd == 'L' else -1])))
+    J = c.J['upper_' + sd]; d = AD[sg]; pr = [(-.09, .012), (-.08, .034), (-.055, .054), (-.02, .07), (.02, .083), (.06, .083), (.095, .066), (.11, .053), (.12, .055), (.125, .049)]
+    g = lathe(interp_profile([(-y, r, r) for y, r in pr], 30), 40, warp=lambda a, t, P: P * np.stack([1 + .045 * np.cos(a * 9 + 0 * t), np.ones_like(a * t), 1 + .045 * np.cos(a * 9 + 0 * t)], -1)); B = basis(-d, FWD) @ basis(UP, FWD).T; g = place(g, B, J); t = np.minimum(0, (g.v - J) @ d); g.v = g.v + np.outer(t, V(sg, .3, 0) - d); g.uv = np.c_[g.uv[:, 0] * 5, g.uv[:, 1] * 9]
+    c.part('sleeve', g, 'dress', DRESS, lambda p, sd=sd: shoulder({'clav_' + sd: np.ones(len(p))}, {'upper_' + sd: np.ones(len(p))}, sd, sstep(-.07, .07, (p - c.J['upper_' + sd]) @ AD[1 if sd == 'L' else -1])), ao=.5)
     c.part('cuff', place(lathe([(-.112, .056, .056), (-.114, .06, .06), (-.13, .06, .06), (-.133, .05, .05)], 30), B, J), 'fabric', WHITE, rigid('upper_' + sd))
 # apron sits a few millimetres proud of the dress and shares its weights
 off = lambda prof, o: [(p[0], p[1] + o, p[2] + o) + tuple(p[3:]) for p in prof]

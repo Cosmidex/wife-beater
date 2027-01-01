@@ -51,7 +51,7 @@ Progress and settings are saved in `localStorage`.
 | `src/game/chores/` | Chore manager and the visible mess for each chore |
 | `src/game/characters/` | Clip blending, faces, tools and springs for Dottie and Harold |
 | `art/` | Blender scripts that build and animate both characters |
-| `src/game/camera/`, `cinematics/`, `audio/` | Camera, caught cutscene, synthesised sound and music |
+| `src/game/camera/`, `cinematics/`, `audio/` | Camera, caught cutscene (violence is implied in cuts to black, never shown), synthesised sound and music |
 | `src/store/gameStore.ts` | Zustand store, the only link between engine and UI |
 | `src/ui/` | React menus and HUD |
 

@@ -105,10 +105,10 @@ export class CameraController {
     this.zoom(54, 3, dt); this.apply(t);
   }
   /** Direction with the most room for a camera around this point. */
-  bestAngle(x: number, z: number, dist: number, prefer: number) {
+  bestAngle(x: number, z: number, dist: number, prefer: number, from = 1.1, to = 1.7) {
     let best = prefer, score = -1;
     for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2, f = this.world.cast(x, 1.1, z, x - Math.sin(a) * dist, 1.7, z - Math.cos(a) * dist, 0.15);
+      const a = (i / 16) * Math.PI * 2, f = this.world.cast(x, from, z, x - Math.sin(a) * dist, to, z - Math.cos(a) * dist, 0.15);
       const s = f - Math.abs(angleDiff(a, prefer)) * 0.08;
       if (s > score) { score = s; best = a; }
     }

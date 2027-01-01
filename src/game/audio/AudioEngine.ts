@@ -79,7 +79,10 @@ export class AudioEngine {
   /** The house settling: a long creak or a knock in the walls. */
   creak() { const c = this.now, pan = Math.random() * 1.6 - 0.8, f = 70 + Math.random() * 60; if (Math.random() < 0.6) for (let i = 0; i < 9; i++) this.tone(f + i * 5 + Math.random() * 12, 0.11, 0.028, { type: 'sawtooth', lp: 520, at: c + i * (0.07 + Math.random() * 0.05), pan }); else for (let i = 0; i < 2; i++) this.tone(64, 0.2, 0.1, { to: 36, at: c + i * 0.42, pan }); }
   spotted() { for (const f of [311, 330, 466, 494]) this.tone(f, 0.85, 0.14, { type: 'sawtooth', lp: 2400, to: f * 1.06 }); this.tone(62, 0.6, 0.5, { to: 30 }); }
-  caught() { const c = this.now; this.tone(900, 0.75, 0.16, { type: 'sine', to: 160, at: c + 0.35 }); this.noise(300, 0.4, 0.5, { type: 'lowpass', at: c + 1.05 }); for (let i = 0; i < 7; i++) this.noise(500, 0.16, 0.16, { at: c + 0.9 + i * 0.09 }); [233, 220, 208, 165].forEach((f, i) => { this.tone(f, i === 3 ? 1.3 : 0.36, 0.2, { type: 'sawtooth', lp: 950, at: c + 2 + i * 0.4, to: i === 3 ? f * 0.9 : f, attack: 0.04 }); }); }
+  /** A low, sinking chord. */
+  caught() { const c = this.now; for (const f of [55, 58.3, 82.4]) this.tone(f, 3.2, 0.16, { type: 'sawtooth', lp: 320, to: f * 0.84, at: c, attack: 0.25 }); }
+  /** A dull thud, as if heard through a wall. */
+  blow() { this.tone(74, 0.32, 0.75, { to: 30 }); this.noise(150, 0.2, 0.5, { type: 'lowpass', to: 60 }); }
   win() { const c = this.now; [523, 659, 784, 659, 784, 1047].forEach((f, i) => { this.tone(f, 0.4, 0.16, { type: 'triangle', at: c + i * 0.13 }); this.tone(f / 2, 0.4, 0.09, { type: 'square', lp: 900, at: c + i * 0.13 }); }); for (const f of [523, 659, 784, 1047]) this.tone(f, 1.5, 0.1, { type: 'triangle', at: c + 0.85 }); }
   tick() { this.tone(1300, 0.03, 0.09, { type: 'square' }); }
   thunder() { this.noise(110, 2.4, 0.6, { type: 'lowpass', to: 45, attack: 0.06 }); }

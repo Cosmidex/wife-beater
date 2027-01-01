@@ -28,7 +28,6 @@ const BARKS: Record<Parameters<AIEvents['bark']>[0], string[]> = {
   wheeze: ['*wheeze* ...room\'s shpinning...', 'Hold on... hold on... *hic*', 'I ushed to... run track...'],
   giveup: ['Bah. I need a drink.', "I'll find her later.", 'Who moved the hallway?'],
 };
-const CAUGHT_LINES = ['Buried alive under his laundry.', 'Harold had notes. So many notes.', 'He used the word "unacceptable" eleven times.', "You've been sentenced to socks."];
 
 const EXPOSURE = 1.4;
 
@@ -74,7 +73,7 @@ export class Game {
     });
     // Room reflections only live on the graphics card, so take them again after a driver reset.
     this.renderer.domElement.addEventListener('webglcontextrestored', () => { if (!this.gone && this.raf) this.photograph(); });
-    this.scene.add(this.house.group, this.chores.group, this.player.model.rig.root, this.harold.rig.root, this.caughtScene.group, this.fx.points);
+    this.scene.add(this.house.group, this.chores.group, this.player.model.rig.root, this.harold.rig.root, this.fx.points);
     this.player.model.fx = this.harold.fx = this.fx;
     this.harold.onHic = () => { if (this.audio.playing) this.audio.hic(this.haroldVol(9), this.pan()); };
     this.house.onThunder = () => { if (this.audio.playing) this.audio.thunder(); };
@@ -152,7 +151,7 @@ export class Game {
     h.fill.position.copy(c); h.fill.intensity = 0.55 + 0.35 * h.power;
     const env = h.env[roomAt(c.x, c.z).id]; if (env && this.scene.environment !== env) this.scene.environment = env;
     this.scene.environmentIntensity = h.reflect; this.scene.backgroundIntensity = h.skyLight; this.fx.light = 0.15 + 0.85 * h.power; this.fx.scale(this.pxH * this.cam.projectionMatrix.elements[5] * 0.5);
-    if (this.post) { this.post.dread = this.danger; this.post.render(this.renderer, this.scene, this.cam, this.t); } else this.renderer.render(this.scene, this.cam);
+    if (this.post) { this.post.dread = this.danger; this.post.picture = this.caughtScene.active ? this.caughtScene.picture : 1; this.post.render(this.renderer, this.scene, this.cam, this.t); } else this.renderer.render(this.scene, this.cam);
   }
   dispose() { this.gone = true; cancelAnimationFrame(this.raf); this.ro.disconnect(); this.input.dispose(); this.audio.work(null); this.audio.machine(false); this.audio.close(); this.post?.dispose(); this.house.disposeExtras(); this.player.model.dispose(); this.harold.dispose();
     this.scene.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.Sprite || o instanceof THREE.Points) { o.geometry.dispose(); for (const m of [o.material].flat()) { m.map?.dispose(); m.normalMap?.dispose(); m.dispose(); } } });
@@ -168,7 +167,7 @@ export class Game {
     this.timeLeft = cfg.time; this.elapsed = 0; this.dayScore = 0; this.paid.clear();
     Object.assign(this, { barkT: 0, toastT: 0, noiseT: 0, outage: 0, nextFlicker: 22, washerT: 0, muddied: false, finale: false, onPlank: -1, haroldPlank: -1, danger: 0, blackedOut: false, lastTick: 0 });
     this.audio.work(null); this.audio.machine(false); this.audio.chasing = false; this.audio.intensity = 0; this.audio.playing = false;
-    patch({ day, chores: this.chores.view(), timeLeft: cfg.time, stamina: 100, exhausted: false, suspicion: 0, aiState: 'idle', danger: 0, prompt: '', hint: '', working: -1, hidden: '', inspecting: false, holding: false, bark: '', toast: '', objective: '', dayScore: 0, timeBonus: 0, score: this.baseScore });
+    patch({ day, chores: this.chores.view(), timeLeft: cfg.time, stamina: 100, exhausted: false, suspicion: 0, aiState: 'idle', danger: 0, prompt: '', hint: '', working: -1, hidden: '', inspecting: false, holding: false, bark: '', toast: '', objective: '', hurt: false, dayScore: 0, timeBonus: 0, score: this.baseScore });
   }
   newGame(day = 1) { this.baseScore = this.scoreBefore = 0; this.startDay(day); }
   startDay(day: number) { this.audio.start(); this.audio.suspend(false); this.load(day); patch({ phase: 'intro' }); }
@@ -192,14 +191,14 @@ export class Game {
     if (h) { [this.player.x, this.player.z] = h.stand; this.house.world.resolve(this.player, PLAYER.radius); this.player.hidden = null; }
     this.stopPlay(); this.audio.caught(); this.player.model.rig.stopShot();
     const p = this.player;
-    // Give the laundry room to land.
+    // Arm's length.
     let dx = this.ai.x - p.x, dz = this.ai.z - p.z; const d = Math.hypot(dx, dz);
     if (d < 0.05) { dx = Math.sin(p.yaw); dz = Math.cos(p.yaw); } else { dx /= d; dz /= d; }
-    this.standoff = { x: p.x + dx * 1.25, z: p.z + dz * 1.25 }; this.house.world.resolve(this.standoff, 0.4);
+    this.standoff = { x: p.x + dx * 0.95, z: p.z + dz * 0.95 }; this.house.world.resolve(this.standoff, 0.4);
     p.crouching = false; p.vx = p.vz = 0; p.model.rig.root.visible = true;
-    this.shotYaw = this.camera.bestAngle(p.x, p.z, 2.7, Math.atan2(dx, dz) + 1.4);
-    this.caughtScene.start(p.x, p.z);
-    patch({ phase: 'caught', gameOverReason: CAUGHT_LINES[Math.floor(Math.random() * CAUGHT_LINES.length)] });
+    this.shotYaw = this.camera.bestAngle(p.x, p.z, 3, Math.atan2(-dx, -dz) + 0.75);
+    this.caughtScene.start();
+    patch({ phase: 'caught', gameOverReason: 'Harold found you.', hurt: true });
   }
   private standoff = { x: 0, z: 0 };
   private finishDay() {
@@ -435,17 +434,24 @@ export class Game {
 
   private playCaught(dt: number) {
     const { player: p, ai, caughtScene: c } = this, over = useGame.getState().phase === 'gameover';
-    if (!c.group.visible) { // ran out of time: no cutscene, just the tableau
+    if (!c.active) { // ran out of time: no cutscene, just the tableau
       p.animate(dt, this.t, 'fear', 1, 1); this.animateHarold(dt, ai.seated > 0.5 ? 'sit' : 'smug');
       this.camera.cinematic(dt, this.t, new THREE.Vector3(p.x, 1, p.z), this.shotYaw, 2.4, 1.6); return;
     }
-    c.update(dt); this.camera.shake = useGame.getState().settings.shake && c.t > 0.9 && c.t < 1.9 ? 2 : 0;
-    ai.x = damp(ai.x, this.standoff.x, 5, dt); ai.z = damp(ai.z, this.standoff.z, 5, dt); ai.yaw = dampAngle(ai.yaw, Math.atan2(p.x - ai.x, p.z - ai.z), 10, dt); ai.speed = 0;
-    p.yaw = dampAngle(p.yaw, c.t < 1 ? Math.atan2(ai.x - p.x, ai.z - p.z) : this.shotYaw + Math.PI, 8, dt);
-    p.animate(dt, this.t, (c.buried ? 'buried' : 'fear') as DottieAnim, 1, 1);
-    this.animateHarold(dt, c.t < 2.5 ? 'tantrum' : 'smug');
-    const mid = new THREE.Vector3((p.x * 1.3 + ai.x * 0.7) / 2, c.t < 1 ? 1.25 : 0.95, (p.z * 1.3 + ai.z * 0.7) / 2);
-    this.camera.cinematic(dt, this.t, mid, this.shotYaw, c.t < 1 ? 2.2 : 2.9, 1.75);
+    const wasOver = c.over;
+    const opening = c.t === 0; if (c.update(dt)) this.audio.blow();
+    const away = Math.atan2(ai.x - p.x, ai.z - p.z);
+    if (!c.over) { ai.x = damp(ai.x, this.standoff.x, 5, dt); ai.z = damp(ai.z, this.standoff.z, 5, dt); ai.yaw = dampAngle(ai.yaw, away + Math.PI, 10, dt); }
+    else if (!wasOver) { // behind the black he has turned his back on her and wandered off a step
+      const q = { x: ai.x + Math.sin(away) * 0.9, z: ai.z + Math.cos(away) * 0.9 }; this.house.world.resolve(q, 0.4); if (this.house.world.clear(ai.x, 1, ai.z, q.x, 1, q.z)) { ai.x = q.x; ai.z = q.z; } ai.yaw = away;
+      this.shotYaw = this.camera.bestAngle(p.x, p.z, 2.3, this.shotYaw + Math.PI * 0.55, 0.45, 1.5);
+    }
+    ai.speed = 0; if (!c.down) p.yaw = dampAngle(p.yaw, away, 8, dt);
+    p.animate(dt, this.t, c.down ? 'huddle' : c.t < 0.35 ? 'fear' : 'cower', 1, 1);
+    this.animateHarold(dt, c.swinging ? 'strike' : c.over ? 'drink' : 'idle');
+    // Over his shoulder while he stands there; then down on the floor with her.
+    const mid = c.over ? new THREE.Vector3(p.x, 0.55, p.z) : new THREE.Vector3((p.x + ai.x) / 2, 1.1, (p.z + ai.z) / 2);
+    this.camera.cinematic(opening || c.over !== wasOver ? 99 : dt, this.t, mid, this.shotYaw, c.over ? 2.3 : 2.6, c.over ? 1.5 : 1.7); // a huge step is a hard cut
     if (!over && c.t > CaughtScene.LENGTH) patch({ phase: 'gameover' });
   }
   /** Read-only snapshot for the automated playtest. */

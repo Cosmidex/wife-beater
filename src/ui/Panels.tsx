@@ -40,7 +40,7 @@ export function Credits() {
       <h2>Credits</h2>
       <p>Starring Dottie, who does everything, and Harold, who does not.</p>
       <p>All models, textures, music and sound effects are generated in code. Built with Three.js, React, Zustand and Vite. Lettering in Bowlby One, Patrick Hand and Karla, under the SIL Open Font License.</p>
-      <p className="note">Harold is a cartoon. If someone at home frightens you for real, you deserve help: a local domestic abuse helpline can talk it through in confidence.</p>
+      <p className="note">This game shows domestic abuse. If someone at home frightens you for real, you deserve help: a local domestic abuse helpline can talk it through in confidence.</p>
     </div>
   );
 }

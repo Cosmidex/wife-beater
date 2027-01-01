@@ -6,7 +6,7 @@ import type { ActionAnim } from '../world/layout';
 import { surface } from '../world/materials';
 import { Actor, clothTexture, Spring } from './Actor';
 
-export type DottieAnim = 'idle' | 'walk' | 'run' | 'crouch' | 'hide' | 'fear' | 'buried' | 'cheer' | ActionAnim;
+export type DottieAnim = 'idle' | 'walk' | 'run' | 'crouch' | 'hide' | 'fear' | 'cower' | 'huddle' | 'cheer' | ActionAnim;
 type Tool = 'broom' | 'mop' | 'vacuum' | 'sponge' | 'cloth' | 'iron' | 'duster' | 'spoon';
 const TOOL: Partial<Record<DottieAnim, Tool>> = { sweep: 'broom', mop: 'mop', vacuum: 'vacuum', wash: 'sponge', scrub: 'sponge', wipe: 'cloth', iron: 'iron', dust: 'duster', cook: 'spoon' };
 /** Metres covered by one full cycle (two steps) of each gait. Has to match art/dottie_clips.py. */
@@ -97,7 +97,7 @@ export class Dottie {
       }
     } else if (fp && (a === 'idle' || a === 'fear')) r.play({ fpidle: 1 });
     else if (a === 'idle') { r.play({ idle: 1 }); if ((this.bored -= dt) < 0) { this.bored = 7 + Math.random() * 8; if (!r.busy) r.shot('fidget', 7); } }
-    else r.play({ [a]: 1 }, a === 'hide' || a === 'fear' || a === 'buried' || a === 'cheer' || a === 'crouch' ? 1 : busy);
+    else r.play({ [a]: 1 }, a === 'hide' || a === 'fear' || a === 'cower' || a === 'huddle' || a === 'cheer' || a === 'crouch' ? 1 : busy);
     if (a !== 'idle' || fp) { this.bored = Math.max(this.bored, 4); if (r.busy === 'fidget') r.stopShot(); }
     r.update(dt, a === 'run' || a === 'walk' ? 14 : 9);
     if (moving && sp > 0.3) { const h = Math.floor(r.phaseOf(a === 'crouch' ? 'sneak' : W) * 2); stepped = h !== this.half; this.half = h; }
@@ -118,7 +118,7 @@ export class Dottie {
     // Eyes dart about on their own, or lock on to trouble. The head follows part of the way.
     if ((g.t -= dt) < 0) { g.t = (fr > 0.4 ? 0.35 : 1.2) + Math.random() * (fr > 0.4 ? 0.6 : 2.2); g.x = (Math.random() - 0.5) * (0.5 + fr * 0.7); g.y = (Math.random() - 0.5) * 0.25; }
     let ex = working ? 0 : g.x, ey = working ? 0.18 : g.y, hy = 0;
-    if (this.look && !working && a !== 'buried' && a !== 'cheer' && a !== 'run') {
+    if (this.look && !working && a !== 'huddle' && a !== 'cheer' && a !== 'run') {
       const p = r.root.position, yaw = angleDiff(r.root.rotation.y, Math.atan2(this.look.x - p.x, this.look.z - p.z));
       if (Math.abs(yaw) < 2.2) { hy = clamp(yaw, -1.05, 1.05) * clamp(fr * 1.6 + 0.25, 0, 0.9); ex = clamp(yaw - hy, -0.5, 0.5); ey = -0.05; }
     }
@@ -126,10 +126,10 @@ export class Dottie {
     if (Math.abs(this.head.y) > 0.003) r.turn('head', 0, this.head.y, 0, true);
     for (const s of ['L', 'R']) r.turn(`eye_${s}`, ey, this.head.x);
     this.blink -= dt; if (this.blink < -0.13) this.blink = 1.4 + Math.random() * 3.2;
-    const shut = this.blink < 0 ? Math.sin((-this.blink / 0.13) * Math.PI) : 0, lid = a === 'buried' ? 0.5 + 0.2 * Math.sin(t * 3) : happy ? 0.5 : (working ? 0.42 : 0.24) - fr * 0.4;
+    const shut = this.blink < 0 ? Math.sin((-this.blink / 0.13) * Math.PI) : 0, lid = a === 'huddle' ? 1.3 : happy ? 0.5 : (working ? 0.42 : 0.24) - fr * 0.4;
     for (const s of ['L', 'R']) r.turn(`lid_${s}`, lid + (1.42 - lid) * shut);
     for (const [s, k] of [['L', 1], ['R', -1]] as const) r.turn(`brow_${s}`, -fr * 0.16 - (happy ? 0.12 : 0), 0, -k * fr * 0.42);
-    r.mouth({ scared: happy ? 0 : clamp(fr * 1.3 - 0.2, 0, 1), smile: happy ? 1 : a === 'cook' || a === 'dust' ? 0.35 : 0, open: a === 'buried' ? 0.5 + 0.3 * Math.sin(t * 7) : happy ? 0.25 : r.busy === 'fidget' ? 0.12 : 0 }, dt);
+    r.mouth({ scared: happy ? 0 : clamp(fr * 1.3 - 0.2, 0, 1), smile: happy ? 1 : a === 'cook' || a === 'dust' ? 0.35 : 0, open: happy ? 0.25 : r.busy === 'fidget' ? 0.12 : 0 }, dt);
     const y = r.bone('hips').getWorldPosition(this.v).y, vy = dt > 0 ? clamp((y - this.lastY) / dt, -2, 2) : 0; this.lastY = y;
     r.turn('bun', this.bun.update(vy * 0.5, dt));
   }

@@ -4,7 +4,7 @@ import type { Particles } from '../fx/Particles';
 import { prop } from '../world/Builder';
 import { Actor, clothTexture, Spring } from './Actor';
 
-export type HaroldAnim = 'sit' | 'idle' | 'walk' | 'stomp' | 'chase' | 'look' | 'check' | 'gasp' | 'tantrum' | 'smug' | 'wheeze' | 'drink';
+export type HaroldAnim = 'sit' | 'idle' | 'walk' | 'stomp' | 'chase' | 'look' | 'check' | 'gasp' | 'tantrum' | 'smug' | 'wheeze' | 'drink' | 'strike';
 /** Metres covered by one full cycle (two steps). Has to match art/harold.py. */
 const STRIDE: Partial<Record<HaroldAnim, number>> = { walk: 0.5 / 0.62, stomp: 0.6 / 0.58, chase: 0.74 / 0.42 };
 const stripes = () => clothTexture(64, 8, (g) => { g.fillStyle = '#dfe3d8'; g.fillRect(0, 0, 64, 8); g.fillStyle = '#58718c'; g.fillRect(0, 0, 26, 8); g.fillStyle = '#a8433b'; g.fillRect(42, 0, 5, 8); });
@@ -61,7 +61,7 @@ export class Harold {
   update(dt: number, t: number): boolean {
     const r = this.rig, a = this.anim, sp = this.speed, stride = STRIDE[a]; let stepped = false;
     // Unsteady on his feet: the whole of him drifts and tips. Where he really stands does not change.
-    const loose = a === 'sit' || a === 'check' ? 0 : a === 'chase' || a === 'gasp' || a === 'tantrum' ? 0.45 : 1; this.sway = damp(this.sway, loose, 4, dt);
+    const loose = a === 'sit' || a === 'check' || a === 'strike' ? 0 : a === 'chase' || a === 'gasp' || a === 'tantrum' ? 0.45 : 1; this.sway = damp(this.sway, loose, 4, dt);
     r.model.position.x = this.sway * 0.06 * Math.sin(t * 1.13); r.model.rotation.set(this.sway * 0.03 * Math.sin(t * 0.83 + 1), this.sway * 0.09 * Math.sin(t * 0.71), this.sway * 0.05 * Math.sin(t * 1.13 + 0.6));
     if (stride) {
       if (sp < 0.15) r.play({ idle: 1 }); else r.play({ [a]: 1 }, sp / stride, true);
@@ -71,7 +71,7 @@ export class Harold {
 
     // Holding the torch out in front of him, whatever the rest of him is doing.
     this.aim = damp(this.aim, this.torch.visible && a !== 'check' && a !== 'gasp' ? 1 : 0, 8, dt);
-    if (this.aim > 0.5) { r.turn('upper_R', -0.55, 0, 0.42); r.turn('fore_R', -1.05, 0.25, 0); r.turn('hand_R', 0.1, 0, 0); }
+    if (this.aim > 0.5) { r.turn('upper_R', -0.55, 0, 0.42); r.turn('delt_R', -0.275, 0, 0.21); /* the shoulder turns half as far as the arm */ r.turn('fore_R', -1.05, 0.25, 0); r.turn('hand_R', 0.1, 0, 0); }
 
     // Hiccups.
     if (a !== 'drink' && (this.hic -= dt) <= 0) { this.hic = 4 + Math.random() * 7; this.jolt = 1; this.onHic(); if (this.fx && a !== 'sit') { const h = r.bone('head').getWorldPosition(this.v), y = r.root.rotation.y; this.fx.emit('bubble', h.x + Math.sin(y) * 0.24, h.y + 0.05, h.z + Math.cos(y) * 0.24, 2, 0.03, 0.6); } }

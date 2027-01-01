@@ -33,10 +33,11 @@ export function PauseMenu({ game }: P) {
 }
 
 export function GameOver({ game }: P) {
-  const why = useGame((s) => s.gameOverReason), chores = useGame((s) => s.chores), day = useGame((s) => s.day);
+  const why = useGame((s) => s.gameOverReason), hurt = useGame((s) => s.hurt), chores = useGame((s) => s.chores), day = useGame((s) => s.day);
   return (
     <div className="screen low-third"><div className="stack bad">
       <h2>Game over</h2><p>{why}</p><p className="fine">{DAYS[day - 1].name}: {chores.filter((c) => c.done).length} of {chores.length} chores finished</p>
+      {hurt && <p className="fine">It was never about the chores. If someone at home hurts or frightens you, a domestic abuse helpline can talk it through in confidence.</p>}
       <div className="btns"><button className="primary" autoFocus onClick={() => game.retry()}>Try again</button><button onClick={() => game.toMenu()}>Main menu</button></div>
     </div></div>
   );

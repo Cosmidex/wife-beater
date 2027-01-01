@@ -1,6 +1,7 @@
 """Harold: barrel belly, stained vest, striped pyjama trousers, one enormous moustache."""
 import sys, os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import *
+from mathutils.kdtree import KDTree
 S, COS, PI = math.sin, math.cos, math.pi
 c = Humanoid('Harold'); SK, VEST, HAIR, SLIP = '#e3a57f', '#e9e0c8', '#2a1c17', '#7d2331'
 AD = {1: unit(V(S(.72), -COS(.72), 0)), -1: unit(V(-S(.72), -COS(.72), 0))}
@@ -8,7 +9,7 @@ c.bone('root', (0, 0, 0), (0, .2, 0)); c.bone('prop', (0, 0, 0), (0, .3, 0), 'ro
 EYE = V(.066, 1.708, .137)
 for sd, sg in (('L', 1), ('R', -1)):
     sh = V(sg * .285, 1.395, -.015); el = sh + AD[sg] * .31; wr = el + AD[sg] * .27
-    c.bone('clav_' + sd, (sg * .06, 1.4, 0), sh, 'chest'); c.bone('upper_' + sd, sh, el, 'clav_' + sd); c.bone('fore_' + sd, el, wr, 'upper_' + sd); c.bone('hand_' + sd, wr, wr + AD[sg] * .12, 'fore_' + sd); c.bone('fingers_' + sd, wr + AD[sg] * .125, wr + AD[sg] * .23, 'hand_' + sd)
+    c.bone('clav_' + sd, (sg * .06, 1.4, 0), sh, 'chest'); c.bone('delt_' + sd, sh, sh + AD[sg] * .08, 'clav_' + sd); c.bone('upper_' + sd, sh, el, 'clav_' + sd); c.bone('fore_' + sd, el, wr, 'upper_' + sd); c.bone('hand_' + sd, wr, wr + AD[sg] * .12, 'fore_' + sd); c.bone('fingers_' + sd, wr + AD[sg] * .125, wr + AD[sg] * .23, 'hand_' + sd)
     c.bone('thigh_' + sd, (sg * .15, .76, 0), (sg * .155, .42, .004), 'hips'); c.bone('shin_' + sd, (sg * .155, .42, .004), (sg * .155, .1, -.02), 'thigh_' + sd); c.bone('foot_' + sd, (sg * .155, .1, -.02), (sg * .155, .035, .12), 'shin_' + sd); c.bone('toe_' + sd, (sg * .155, .035, .12), (sg * .155, .03, .22), 'foot_' + sd)
     e = EYE * V(sg, 1, 1)
     for n in ('eye_', 'lid_'): c.bone(n + sd, e, e + V(0, 0, .06), 'head')
@@ -16,11 +17,13 @@ for sd, sg in (('L', 1), ('R', -1)):
 c.rest(); c.grip = (.13, .045); c.ball, c.heel = .12, .07
 def torso(p):
     w = chain(p, [(0, .8, 0), (0, .95, 0), (0, 1.17, 0), (0, 1.45, 0)], ['hips', 'spine', 'chest'], [0, .08, .1]); b = np.exp(-((p[:, 1] - 1.0) ** 2 / .05 + p[:, 0] ** 2 / .09)) * sstep(.1, .36, p[:, 2]) * .85; return mix(w, {'belly': np.ones(len(p))}, b)
-def near_arm(p, sd, sg):  # 1 close to the arm's axis, 0 out on the flank: keeps the belly from following the elbows
-    q = p - c.J['upper_' + sd]; return 1 - sstep(.1, .17, np.linalg.norm(q - np.outer(q @ AD[sg], AD[sg]), axis=1))
-def body(p):  # torso, softly handing over to shoulders and neck
+def girdle(p):  # torso, handing over to neck and collarbones
     w = mix(torso(p), {'neck': np.ones(len(p))}, sstep(1.45, 1.53, p[:, 1]) * (np.abs(p[:, 0]) < .2))
-    for sd, sg in (('L', 1), ('R', -1)): w = mix(w, {'upper_' + sd: np.ones(len(p))}, sstep(-.05, .07, (p - c.J['upper_' + sd]) @ AD[sg]) * (p[:, 0] * sg > .1) * near_arm(p, sd, sg)); w = mix(w, {'clav_' + sd: np.ones(len(p))}, sstep(.12, .3, p[:, 0] * sg) * sstep(1.25, 1.4, p[:, 1]) * .5 * (1 - sstep(0, .06, (p - c.J['upper_' + sd]) @ AD[sg])))
+    for sd, sg in (('L', 1), ('R', -1)): w = mix(w, {'clav_' + sd: np.ones(len(p))}, sstep(.1, .28, p[:, 0] * sg) * sstep(1.18, 1.36, p[:, 1]) * .85)
+    return w
+def body(p):  # the same weights for skin, vest, hems and braces: looked up on the skin, where the arms were spread into the torso
+    w = girdle(p); near = [kd.find_n(Vector(q), 4) for q in p]; i = np.array([[h[1] for h in r] for r in near]); k = 1 / (np.array([[h[2] for h in r] for r in near]) + 1e-4); k /= k.sum(1, keepdims=True)
+    for sd in 'LR': w = shoulder(w, handw(sd)(p), sd, (armness[sd][i] * k).sum(1))
     return w
 def armw(sd): J = c.J; return lambda p: chain(p, [J['clav_' + sd], J['upper_' + sd], J['fore_' + sd], J['hand_' + sd], c.bones['hand_' + sd][1]], ['clav_' + sd, 'upper_' + sd, 'fore_' + sd, 'hand_' + sd], [0, .06, .06, .035])
 def handw(sd): d = AD[1 if sd == 'L' else -1]; return lambda p: mix(armw(sd)(p), {'fingers_' + sd: np.ones(len(p))}, sstep(-.016, .026, (p - c.J['fingers_' + sd]) @ d) * (p[:, 2] < .062))
@@ -29,11 +32,20 @@ def shoew(sd): return lambda p: mix({'foot_' + sd: np.ones(len(p))}, {'toe_' + s
 headw = lambda p: chain(p, [(0, 1.3, 0), (0, 1.48, 0), (0, 1.57, .0), (0, 1.9, 0)], ['chest', 'neck', 'head'], [0, .05, .045])
 
 # ------------------------------------------------ body, vest, trousers
-blobs = [ellipsoid((0, 1.0, .095), (.355, .3, .315)), ellipsoid((0, 1.27, .0), (.285, .2, .2)), ellipsoid((0, 1.12, -.05), (.3, .32, .2)), capsule((0, 1.38, -.02), (0, 1.54, .0), .135, .115), *[ellipsoid((s * .12, 1.27, .12), (.125, .09, .09)) for s in (1, -1)], *[capsule((s * .1, 1.41, -.02), (s * .285, 1.39, -.018), .095, .1) for s in (1, -1)], *[capsule(c.J['upper_' + sd], c.J['upper_' + sd] + AD[sg] * .1, .098, .068) for sd, sg in (('L', 1), ('R', -1))]]
-bod = fuse(blobs, .014, 9, 9000)
-def above(g, y):  # drop hidden faces (and their vertices) below y
-    f = [q for q in g.f if g.v[list(q)][:, 1].mean() > y]; used = sorted({i for q in f for i in q}); mp = {o: i for i, o in enumerate(used)}; return Geo(g.v[used], [tuple(mp[i] for i in q) for q in f])
-c.part('body', above(bod, .93), 'skin', lambda p: lerp(np.tile(srgb(SK), (len(p), 1)), srgb('#7a4a38'), (np.exp(-((p[:, 0] / .07) ** 2 + ((p[:, 1] - 1.33) / .06) ** 2)) * (p[:, 2] > .05) * .45)[:, None]), body)
+blobs = [ellipsoid((0, 1.0, .095), (.355, .3, .315)), ellipsoid((0, 1.27, .0), (.285, .2, .2)), ellipsoid((0, 1.12, -.05), (.3, .32, .2)), capsule((0, 1.38, -.02), (0, 1.54, .0), .135, .115), *[ellipsoid((s * .12, 1.27, .12), (.125, .09, .09)) for s in (1, -1)], *[capsule((s * .1, 1.41, -.02), (s * .285, 1.39, -.018), .095, .1) for s in (1, -1)]]
+def arm_blobs(sd, sg):
+    sh, el, wr = c.J['upper_' + sd], c.J['fore_' + sd], c.J['hand_' + sd]; f, t_ = AD[sg], V(0, 0, 1); n = unit(np.cross(t_, f)); n = n if n[0] * sg < 0 else -n; k = 1.48; Pt = lambda a, b, e: wr + (f * a + n * b + t_ * e) * k
+    H = [capsule(Pt(-.02, 0, 0), Pt(.03, 0, 0), .044, .05), ellipsoid(Pt(.05, .002, 0), np.array((.045, .025, .042)) * k, np.stack([f, n, t_], 1))]
+    for e, L in ((.031, .046), (.0105, .053), (-.0105, .05), (-.031, .038)): H += [capsule(Pt(.082, .002, e), Pt(.082 + L * .55, .01, e * 1.1), .021), capsule(Pt(.082 + L * .55, .01, e * 1.1), Pt(.082 + L, .028, e * 1.1), .0205, .018)]
+    H += [capsule(Pt(.02, .008, .03), Pt(.052, .02, .056), .025, .023), capsule(Pt(.052, .02, .056), Pt(.08, .032, .06), .0225, .02)]
+    return [ellipsoid(sh, .1), tube([lerp(sh, el, t) for t in np.linspace(0, 1, 12)] + [lerp(el, wr, t) for t in np.linspace(.08, 1.02, 12)], [.1 - .024 * sstep(0, .75, t) for t in np.linspace(0, 1, 12)] + [.077 + .008 * S(t * PI * .8) - .03 * t for t in np.linspace(0, 1, 12)], 22), *H]
+SIDES = (('L', 1), ('R', -1)); along = lambda p, sd, sg: (p - c.J['upper_' + sd]) @ AD[sg]; off_axis = lambda p, sd, sg: np.linalg.norm(p - c.J['upper_' + sd] - np.outer(along(p, sd, sg), AD[sg]), axis=1)
+bod = fuse(blobs + [g for q in SIDES for g in arm_blobs(*q)], .0085, 4, 10 ** 9)  # torso, arms and hands are one skin: there is no seam to open
+fine = np.max([sstep(.1, .3, along(bod.v, *q)) * sstep(.165, .125, off_axis(bod.v, *q)) for q in SIDES], 0); bod.v = spread(bod, bod.v, 70, fine); bod = thin(bod, 30000)
+armness = {sd: spread(bod, ((bod.v[:, 0] * sg > .315) & ((off_axis(bod.v, sd, sg) < .12) | ((along(bod.v, sd, sg) > .4) & (bod.v[:, 0] * sg > .45)))).astype(float), 60) for sd, sg in SIDES}
+kd = KDTree(len(bod.v)); [kd.insert(Vector(q), i) for i, q in enumerate(bod.v)]; kd.balance()
+def keep(g, seen):  # drop hidden faces (and their vertices)
+    f = [q for q in g.f if seen[list(q)].any()]; used = sorted({i for q in f for i in q}); mp = {o: i for i, o in enumerate(used)}; return Geo(g.v[used], [tuple(mp[i] for i in q) for q in f])
 me = to_mesh(bod); me.update(); nn = np.array([C.T @ np.array(v.normal) for v in me.vertices]); vv = bod.v + nn * .011
 def clip(v, f, field):  # cut a mesh along field(v) = 0, keeping the positive side with a smooth edge
     d = field(v); V_, F_, cut = list(v), [], {}
@@ -50,7 +62,12 @@ def clip(v, f, field):  # cut a mesh along field(v) = 0, keeping the positive si
             if len(o) >= 3: F_.append(tuple(o))
     return np.array(V_), F_
 def neckline(p): y0 = lerp(1.37, 1.265, sstep(-.05, .08, p[:, 2])); return np.sqrt((p[:, 0] / .14) ** 2 + (np.maximum(0, 1.5 - p[:, 1]) / (1.5 - y0)) ** 2) - 1
-def armhole(p): return lerp(.44, .222, sstep(1.1, 1.24, p[:, 1])) - np.abs(p[:, 0])
+def armhole(p): return lerp(.375, .222, sstep(1.12, 1.26, p[:, 1])) - np.abs(p[:, 0])
+def skincol(p):
+    col = lerp(np.tile(srgb(SK), (len(p), 1)), srgb('#7a4a38'), (np.exp(-((p[:, 0] / .07) ** 2 + ((p[:, 1] - 1.33) / .06) ** 2)) * (p[:, 2] > .05) * .45)[:, None])
+    for sd, sg in SIDES: col = lerp(col, srgb('#d5775a'), (sstep(.1, .24, (p - c.J['hand_' + sd]) @ AD[sg]) * (p[:, 0] * sg > .45) * .45)[:, None])
+    return col
+c.part('body', keep(bod, (neckline(bod.v) < .3) | (armhole(bod.v) < .035)), 'skin', skincol, body)  # skin well inside the vest is never seen, and cannot poke through it
 pv, pf = clip(vv, bod.f, lambda p: p[:, 1] - .925)
 for fld in (neckline, armhole): pv, pf = clip(pv, pf, fld)
 used = sorted({i for f in pf for i in f}); mp = {o: i for i, o in enumerate(used)}; vest = Geo(pv[used], [tuple(mp[i] for i in f) for f in pf])
@@ -60,7 +77,7 @@ while nxt:
     while a in nxt: loop.append(a); a = nxt.pop(a)
     if len(loop) > 12 and vest.v[loop][:, 1].mean() > 1.0: hems.append(vest.v[loop])
 for h in hems:
-    for _ in range(4): h = (np.roll(h, 1, 0) + 2 * h + np.roll(h, -1, 0)) / 4
+    for _ in range(12): h = (np.roll(h, 1, 0) + 2 * h + np.roll(h, -1, 0)) / 4
     d = np.r_[0, np.cumsum(np.linalg.norm(np.roll(h, -1, 0) - h, axis=1))]; q = np.r_[h, h[:1]]; u = np.linspace(0, d[-1], 72); c.part('hem', tube(np.stack([np.interp(u, d, q[:, k]) for k in range(3)], 1), .0075, 7), 'ribbed', '#d9cdb0', body, ao=0)
 vest.uv = np.c_[np.arctan2(vest.v[:, 0], vest.v[:, 2]) * .9, vest.v[:, 1] * 2]
 def vestcol(p):
@@ -90,13 +107,8 @@ for sd, sg in (('L', 1), ('R', -1)):
     sl = fuse([ellipsoid(q * V(.155, .06, -.045), (.075, .06, .085)), ellipsoid(q * V(.158, .055, .05), (.078, .058, .11)), ellipsoid(q * V(.163, .058, .15), (.092, .058, .085))], .009, 5, 2600); sl.v[:, 1] = np.maximum(sl.v[:, 1], .016); c.part('slipper', sl, 'fabric', lambda p: np.where(((np.sin(p[:, 0] * 130) > .72) | (np.sin(p[:, 2] * 130) > .72))[:, None], srgb('#a8434a'), srgb(SLIP)), shoew(sd))
     c.part('slsole', Geo(sl.v * V(1, 0, 1.02) + V(0, 1, 0) * np.clip(sl.v[:, 1:2] * .4, 0, .02), sl.f), 'leather', '#2c1a14', shoew(sd), ao=0)
     fl = [q * V(.155 + .066 * COS(t), .108 + .012 * S(t), -.03 + .075 * S(t)) for t in np.linspace(0, 2 * PI, 40)]; c.part('fleece', tube(fl, .017 + .003 * np.sin(np.arange(40) * 2.5), 9), 'fabric', '#e6d8b8', shoew(sd))
-    sh, el, wr = J['upper_' + sd], J['fore_' + sd], J['hand_' + sd]; d = AD[sg]; sys.path
-    f, t_ = d, V(0, 0, 1); n = unit(np.cross(t_, f)); n = n if n[0] * sg < 0 else -n; k = 1.48; Pt = lambda a, b, e: wr + (f * a + n * b + t_ * e) * k
-    H = [capsule(Pt(-.02, 0, 0), Pt(.03, 0, 0), .044, .05), ellipsoid(Pt(.05, .002, 0), np.array((.045, .025, .042)) * k, np.stack([f, n, t_], 1))]
-    for e, L in ((.031, .046), (.0105, .053), (-.0105, .05), (-.031, .038)): H += [capsule(Pt(.082, .002, e), Pt(.082 + L * .55, .01, e * 1.1), .021), capsule(Pt(.082 + L * .55, .01, e * 1.1), Pt(.082 + L, .028, e * 1.1), .0205, .018)]
-    H += [capsule(Pt(.02, .008, .03), Pt(.052, .02, .056), .025, .023), capsule(Pt(.052, .02, .056), Pt(.08, .032, .06), .0225, .02)]
-    armg = fuse([tube([lerp(sh, el, t) for t in np.linspace(.1, 1, 12)] + [lerp(el, wr, t) for t in np.linspace(.08, 1.02, 12)], [.088 - .012 * t for t in np.linspace(0, 1, 12)] + [.077 + .008 * S(t * PI * .8) - .03 * t for t in np.linspace(0, 1, 12)], 22), *H], .0085, 4, 6500)
-    c.part('arm', armg, 'skin', lambda p, wr=wr, d=d: lerp(np.tile(srgb(SK), (len(p), 1)), srgb('#d5775a'), (sstep(.1, .24, (p - wr) @ d) * .45)[:, None]), handw(sd))
+    sh, el, wr = J['upper_' + sd], J['fore_' + sd], J['hand_' + sd]; d = AD[sg]
+    t_ = V(0, 0, 1); n = unit(np.cross(t_, d)); n = n if n[0] * sg < 0 else -n
     rng = np.random.default_rng(5)
     for i in range(34):
         a, u = rng.uniform(-2.2, 2.2), rng.uniform(.15, .85); r = .077 + .008 * S(u * PI * .8) - .03 * u; o = -n * COS(a) + t_ * S(a); q0 = lerp(el, wr, u) + o * (r - .002); c.part('armhair', tube([q0, q0 + o * .008 + d * .008, q0 + o * .008 + d * .022], [.0018, .0014, .0004], 4), 'hair', '#3d2820', armw(sd), ao=0)
@@ -181,7 +193,11 @@ def smug(u):
 def drink(u):  # head back, bottle up, one long swallow, then a wobble
     k = pulse(u, .04, .3, .66, .92); g = .02 * S(u * W * 5) * k; t_ = unit(V(-.3, -.12 - g * 4, -.95)); f = unit(V(-1, .1, .25)); f = unit(f - t_ * np.dot(f, t_)); s = S(W * u)
     return c.pose(hips=(.04 * s, -.02, .03 * k), hipsR=(-.05 * k, 0, .05 * s), chest=(-.12 * k, .04 * s, -.06 * s), head=(.1 - .5 * k, .05 * s, .1 * s * (1 - k)), clav=(.2 * k, 0), **ST, L=hold(lerp(V(.37, 1.03, .33), V(.07, 1.66 + g, .335), k), lerp(V(-.1, .05, 1), f, k), lerp(V(-1, 0, 0), np.cross(f, t_), k), (.75, -1, .1)), R=arm(-.05 + .1 * s, .32, .4), curl=(.8, .4))
-CL = dict(drink=(1.95, drink), sit=(3.9, sit), idle=(5, idle), walk=(1.05, walk), stomp=(.95, stomp), chase=(.62, chase), wheeze=(2.0, wheeze), look=(3.2, look), check=(2.7, check), gasp=(.9, gasp, False), tantrum=(.6, tantrum), smug=(3.2, smug))
+def strike(u):  # the arm goes back, hangs there, comes down. The screen is black before it lands (see CaughtScene.ts)
+    w = pulse(u, 0, .32, .38, .58); d = pulse(u, .38, .58, .7, 1); rest = V(-.4, 1.05, .2); at = rest + (V(-.44, 1.8, -.02) - rest) * w + (V(-.1, 1.1, .68) - rest) * d
+    f = lerp(lerp(V(.1, -.3, 1), V(.15, 1, .25), w), V(.25, -.35, .9), d); n = lerp(lerp(V(1, 0, 0), V(.3, -.25, 1), w), V(.3, -.92, -.3), d)
+    return c.pose(hips=(0, -.03 - .05 * d, -.05 * w + .1 * d), hipsR=(.06 * d, -.15 * w + .15 * d, 0), chest=(-.1 * w + .34 * d, -.38 * w + .36 * d, 0), head=(.12 + .1 * d, -.05 * w, 0), clav=(.1, .25 * w), footL=(.19, 0, .14, 0, .25), footR=(-.19, 0, -.12, .2 * d, -.3), L=bottle((.42, 1.06, .28)), R=hold(at, f, n, (-1, -.35, -.3)), curl=(.85, 1))
+CL = dict(strike=(1.0, strike), drink=(1.95, drink), sit=(3.9, sit), idle=(5, idle), walk=(1.05, walk), stomp=(.95, stomp), chase=(.62, chase), wheeze=(2.0, wheeze), look=(3.2, look), check=(2.7, check), gasp=(.9, gasp, False), tantrum=(.6, tantrum), smug=(3.2, smug))
 only = [a[5:].split(',') for a in sys.argv if a.startswith('only=')]
 for n, d in CL.items():
     if not only or n in only[0]: c.bake(n, *d)

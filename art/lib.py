@@ -109,6 +109,16 @@ def fuse(gs, voxel=.008, smooth=6, tris=6000):
     v = np.array([C.T @ np.array(x.co) for x in m2.vertices]); f = [tuple(p.vertices) for p in m2.polygons]; ev.to_mesh_clear(); bpy.data.objects.remove(ob)
     return Geo(v, f)
 
+def thin(g, tris):
+    """Decimate to about this many triangles."""
+    ob = bpy.data.objects.new('t', to_mesh(g)); bpy.context.collection.objects.link(ob); d = ob.modifiers.new('d', 'DECIMATE'); d.ratio = min(1, tris / sum(len(f) - 2 for f in g.f)); m = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    out = Geo([C.T @ np.array(x.co) for x in m.vertices], [tuple(p.vertices) for p in m.polygons]); bpy.data.objects.remove(ob); return out
+def spread(g, x, n, hold=None):
+    """Average a per-vertex value (or the positions themselves) with its neighbours n times, across the surface. hold: 0 moves freely, 1 stays put."""
+    e = np.array(sorted({(min(a, b), max(a, b)) for f in g.f for a, b in zip(f, f[1:] + f[:1])})); deg = np.bincount(e.ravel(), minlength=len(g.v)).astype(float); x = np.asarray(x, float); one = x.ndim == 1; x = x.reshape(len(x), -1); k = .5 * (1 - (0 if hold is None else hold)) * np.ones(len(x))
+    for _ in range(n): x = x + k[:, None] * (np.stack([np.bincount(e[:, 0], c[e[:, 1]], len(x)) + np.bincount(e[:, 1], c[e[:, 0]], len(x)) for c in x.T], 1) / np.maximum(deg, 1)[:, None] - x)
+    return x[:, 0] if one else x
+
 # ---------------------------------------------------------------- weights
 def chain(p, joints, names, width):
     """Smooth weights along a bone chain. joints: start point of every bone plus the final tip."""
@@ -117,6 +127,11 @@ def chain(p, joints, names, width):
     S.append(np.zeros(len(p))); out = {}
     for i, nm in enumerate(names): out[nm] = out.get(nm, 0) + np.prod(S[:i + 1], 0) * (1 - S[i + 1])
     return out
+def shoulder(base, arm, sd, a):
+    """Hand over from the torso (a = 0) to the arm (a = 1) by way of the half-turned shoulder bone, so a raised arm bends the skin instead of pinching it."""
+    arm = dict(arm); arm['upper_' + sd] = arm.get('upper_' + sd, 0) + arm.pop('clav_' + sd, 0); lo, hi = np.maximum(0, 1 - 2 * a), np.maximum(0, 2 * a - 1); out = {k: v * lo for k, v in base.items()}
+    for k, v in arm.items(): out[k] = out.get(k, 0) + v * hi
+    out['delt_' + sd] = 1 - lo - hi; return out
 def rigid(b): return lambda p: {b: np.ones(len(p))}
 def mix(wa, wb, t): out = {k: v * (1 - t) for k, v in wa.items()}; [out.__setitem__(k, out.get(k, 0) + v * t) for k, v in wb.items()]; return out
 
@@ -252,6 +267,11 @@ class Humanoid(Character):
             # arms
             rd = unit(J['fore_' + sd] - J['upper_' + sd]); rf = unit(J['hand_' + sd] - J['fore_' + sd]); back = V(0, 0, -1); rn = unit(np.cross(V(0, 0, sg), rf)); rest_n = rn if rn[0] * sg < 0 else -rn
             spec = spec or dict(swing=0, out=.18, bend=.3)
+            # the collarbone rises with the arm, as a real one does
+            at, pole_ = np.asarray(spec.get('at', DOWN), float), np.asarray(spec.get('pole', V(sg * .7, -.6, -.5)), float); root = P['upper_' + sd]
+            if 'at' in spec: hb = basis(unit(spec.get('f', FWD)), np.asarray(spec.get('n', DOWN), float)); up_ = ik(root, at - hb[:, 0] * s.grip[0] - hb[:, 1] * s.grip[1], s.lu, s.lf, pole_)[0]
+            else: up_ = A['chest'] @ rx(-spec['swing']) @ rz(sg * spec.get('out', .15)) @ DOWN
+            given = clav[0] if sg > 0 else clav[1]; A['clav_' + sd] = A['chest'] @ rz(sg * (given + max(0, .62 - given) * float(sstep(-.55, .9, np.dot(A['chest'].T @ up_, UP))))); P = s.fk(A, loc)
             if 'at' in spec:
                 f = unit(spec.get('f', FWD)); n = np.asarray(spec.get('n', DOWN), float); hb = basis(f, n); g = np.asarray(spec['at'], float); w = g - hb[:, 0] * s.grip[0] - hb[:, 1] * s.grip[1]
                 d1, d2, b = ik(P['upper_' + sd], w, s.lu, s.lf, np.asarray(spec.get('pole', V(sg * .7, -.6, -.5)), float)); Ah = hb @ basis(rf, rest_n).T
@@ -259,12 +279,13 @@ class Humanoid(Character):
                 T = A['chest'] if spec.get('local', 1) else np.eye(3); d1 = T @ rx(-spec['swing']) @ rz(sg * spec.get('out', .15)) @ DOWN; tw = spec.get('twist', 0)
                 b = unit(T @ (rx(-spec['swing']) @ ry(-sg * tw) @ back)); b = unit(b - d1 * np.dot(b, d1)); bd = spec.get('bend', .3); d2 = unit(d1 * math.cos(bd) - b * math.sin(bd)); Ah = None
             A['upper_' + sd] = basis(d1, b) @ basis(rd, back).T; A['fore_' + sd] = basis(d2, past(b, d1, d2)) @ basis(rf, back).T
+            A['delt_' + sd] = np.array(q(A['clav_' + sd]).slerp(q(A['upper_' + sd]), .5).to_matrix())
             if Ah is not None:  # a wrist only bends: let the forearm roll along with the hand, or the skin creases (easing off near half a turn, where the direction would flip)
                 r = Matrix((Ah @ A['fore_' + sd].T).tolist()).to_quaternion(); tw = 2 * math.atan2(np.dot((r.x, r.y, r.z), d2), r.w); tw = (tw + math.pi) % (2 * math.pi) - math.pi
                 A['fore_' + sd] = np.array(Matrix.Rotation(tw * .62 * (1 - (abs(tw) / math.pi) ** 4), 3, Vector(d2))) @ A['fore_' + sd]
             A['hand_' + sd] = Ah if Ah is not None else A['fore_' + sd] @ rx(spec.get('wrist', 0)); hx = A['hand_' + sd]; tax = V(0, 0, 1) * sg
             A['fingers_' + sd] = hx @ rz(-sg * cu * 1.5)
-        fixed |= {n for n in s.order if n[:-2] in ('thigh', 'shin', 'foot', 'toe', 'upper', 'fore', 'hand', 'fingers')}; settle()
+        fixed |= {n for n in s.order if n[:-2] in ('thigh', 'shin', 'foot', 'toe', 'delt', 'upper', 'fore', 'hand', 'fingers')}; settle()
         if prop is not None: pos, d, ref = prop; loc['prop'] = np.asarray(pos, float); A['prop'] = basis(d, ref) @ basis(UP, FWD).T
         return A, loc
     # helpers for planted gaits
